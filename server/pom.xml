@@ -7,7 +7,7 @@
     <parent>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-parent</artifactId>
-        <version>4.1.0</version>
+        <version>4.1.3</version>
         <relativePath/>
     </parent>
 
@@ -22,12 +22,15 @@
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
 
         <!--
-          Spring Boot 4.1.0 的 BOM 同時管理兩套 Jackson：
-            com.fasterxml.jackson:jackson-bom  -> 2.21.4   (jackson-2-bom.version)
-            tools.jackson:jackson-bom          -> 3.1.4    (jackson-bom.version)
+          Spring Boot 4.1.x 的 BOM 同時管理兩套 Jackson（4.1.3）：
+            com.fasterxml.jackson:jackson-bom  -> 2.21.8   (jackson-2-bom.version)
+            tools.jackson:jackson-bom          -> 3.1.8    (jackson-bom.version)
 
-          但 line-bot-jackson:10.1.0 依賴 jackson-databind:2.22.0，
-          而 BOM 的版本管理會壓過 transitive 版本，把它降成 2.21.4。
+          但 line-bot-jackson:10.2.0 依賴 jackson-databind:2.22.3，
+          而 BOM 的版本管理會壓過 transitive 版本，把它降成 2.21.8。
+
+          LINE SDK 只升到 10.2.0（建構於 Spring Boot 4.1.1）：10.3.0 起改建構於
+          Spring Boot 4.2.0，與 ADR-0008 鎖定 4.1 的前提不符。
 
           兩套 Jackson 是不同 groupId 與 package，可以共存 —— LINE SDK 走
           retrofit + 自己的 ObjectMapper，Spring MVC 走 Jackson 3，互不干擾。
@@ -36,14 +39,14 @@
           詳見 Docs/plan/adr/0008-鎖定-Spring-Boot-4.1-並覆寫-Jackson-2-版本.md
           驗證：mvn dependency:tree | grep -i jackson
         -->
-        <jackson-2-bom.version>2.22.0</jackson-2-bom.version>
+        <jackson-2-bom.version>2.22.3</jackson-2-bom.version>
 
-        <line-bot-sdk.version>10.1.0</line-bot-sdk.version>
+        <line-bot-sdk.version>10.2.0</line-bot-sdk.version>
         <!-- Spring Boot 4 要用 -spring-boot4 變體，不是 -spring-boot3 -->
         <resilience4j.version>2.4.0</resilience4j.version>
         <!-- okhttp 5 的 MockWebServer 已改到 mockwebserver3 座標 -->
-        <mockwebserver.version>5.5.0</mockwebserver.version>
-        <jacoco.version>0.8.13</jacoco.version>
+        <mockwebserver.version>5.5.1</mockwebserver.version>
+        <jacoco.version>0.8.16</jacoco.version>
     </properties>
 
     <dependencies>

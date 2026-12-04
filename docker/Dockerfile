@@ -7,7 +7,7 @@
 # --- Stage 1: admin-ui ------------------------------------------------
 # Phase 1 預設 WITH_ADMIN_UI=false，此階段只產生空的 dist/，
 # 後端建置完全不需要 Node。
-FROM node:25-alpine AS ui
+FROM node:26-alpine AS ui
 ARG WITH_ADMIN_UI=false
 WORKDIR /ui
 COPY admin-ui/ ./
