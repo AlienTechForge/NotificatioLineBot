@@ -137,7 +137,7 @@ mvn -f server/pom.xml verify    # 加上整合測試（Testcontainers）與覆�
 
 ## 技術
 
-Java 21 · Spring Boot 4.1.0 · PostgreSQL 18 · Flyway · LINE Bot SDK 10.1.0 ·
+Java 21 · Spring Boot 4.1.3 · PostgreSQL 18 · Flyway · LINE Bot SDK 10.2.0 ·
 Testcontainers · Docker
 
 管理後台是**手寫原生 JS**（`server/src/main/resources/static/admin/`），
