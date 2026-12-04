@@ -1,0 +1,43 @@
+# Dependabot 每週檢查依賴新版本並開 PR。這個公開 repo 停用了 Actions，PR 在這裡沒有 CI；
+# 合併到 main 後，私人 Operations repo 約 10 分鐘內會跑 mvn verify（含 Testcontainers）並部署。
+version: 2
+updates:
+  - package-ecosystem: "maven"
+    directory: "/server"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "Asia/Taipei"
+    # 只提議已發布滿一週的版本。
+    cooldown:
+      default-days: 7
+    groups:
+      maven-minor-and-patch:
+        update-types: ["minor", "patch"]
+    ignore:
+      # ADR-0008：鎖定 Spring Boot 4.1；LINE SDK 10.3.0 起建構於 Spring Boot 4.2。
+      - dependency-name: "org.springframework.boot:spring-boot-starter-parent"
+        versions: [">= 4.2.0"]
+      - dependency-name: "com.linecorp.bot:*"
+        versions: [">= 10.3.0"]
+    commit-message:
+      prefix: "chore"
+      include: "scope"
+
+  - package-ecosystem: "docker"
+    directory: "/docker"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "Asia/Taipei"
+    cooldown:
+      default-days: 7
+    # Java／Node 大版本要一起改 pom 與文件，維持手動升級。
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+    commit-message:
+      prefix: "chore"
+      include: "scope"
