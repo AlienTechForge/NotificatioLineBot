@@ -169,8 +169,10 @@ class AdminConsoleIT extends PostgresIntegrationTest {
                 .andExpect(jsonPath("$.data[0].defaultTargetType").doesNotExist())
                 .andReturn().getResponse().getContentAsString();
 
-        // 密文與 IV 絕不可出現在管理介面的回應裡
-        assertThat(body).doesNotContain("secret").doesNotContain("ciphertext").doesNotContain("iv");
+        // 密文與 IV 絕不可出現在管理介面的回應裡。
+        // IV 只比對 JSON 欄位名稱（iv、secretIv、secret_iv），因為隨機 clientId 本身就可能含有 "iv"。
+        assertThat(body).doesNotContain("secret").doesNotContain("ciphertext")
+                .doesNotContainPattern("\"(?:iv|IV|[^\"]*Iv|[^\"]*_iv|[^\"]*_IV)\"\\s*:");
     }
 
     @Test
