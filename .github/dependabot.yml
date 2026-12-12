@@ -38,6 +38,10 @@ updates:
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
+      # maven 映像的 Java 版本在 tag 後綴（3.9-eclipse-temurin-25），semver 規則擋不到；
+      # Dependabot 升 Maven minor 時會連後綴換成最新 JDK（#13 想把 Java 21 換成非 LTS 的 27）。
+      # 3.9 是浮動 tag，patch 版會自動跟上；Maven minor 與 Java LTS 一起手動升。
+      - dependency-name: "maven"
     commit-message:
       prefix: "chore"
       include: "scope"

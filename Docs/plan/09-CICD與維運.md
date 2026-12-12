@@ -49,7 +49,7 @@ private NotificatioLineBot-Operations
 `detect` 在 self-hosted runner 以 `git ls-remote` 讀取公開 `main` SHA，與主機上的
 `.public-source-sha` 比較。SHA 相同時後續 jobs 全部跳過；手動 dispatch 的 `force=true` 可強制重跑。
 
-有新 SHA 時，`test` 在 `ubuntu-latest` checkout 該**確切 commit**，設定 Java 21 並執行
+有新 SHA 時，`test` 在 `ubuntu-latest` checkout 該**確切 commit**，設定 Java 25 並執行
 `mvn -B -ntp -f server/pom.xml verify`。JaCoCo 報告保留 14 天。
 
 > 專案沒有 Maven Wrapper；GitHub-hosted runner 直接呼叫預裝 `mvn`。建置的可重現性仍受 Maven
@@ -163,7 +163,7 @@ COPY admin-ui/ ./
 RUN if [ "$WITH_ADMIN_UI" = "true" ]; then npm run build; else mkdir -p dist; fi
 
 # ── Stage 2: server ─────────────────────────────────
-FROM maven:3.9-eclipse-temurin-21 AS build
+FROM maven:3.9-eclipse-temurin-25 AS build
 WORKDIR /src
 COPY server/pom.xml ./server/
 RUN mvn -B -f server/pom.xml dependency:go-offline    # 依賴層快取
@@ -172,7 +172,7 @@ COPY --from=ui /ui/dist ./server/src/main/resources/static/admin/
 RUN mvn -B -f server/pom.xml clean package -DskipTests
 
 # ── Stage 3: runtime ────────────────────────────────
-FROM eclipse-temurin:21-jre
+FROM eclipse-temurin:25-jre
 RUN groupadd -r -g 10001 app && useradd -r -u 10001 -g app -m app
 RUN apt-get install curl … && rm -rf /var/lib/apt/lists/*   # compose healthcheck 需要
 WORKDIR /app
