@@ -19,7 +19,7 @@ RUN if [ "$WITH_ADMIN_UI" = "true" ]; then \
 
 
 # --- Stage 2: server --------------------------------------------------
-FROM maven:3.9-eclipse-temurin-21 AS build
+FROM maven:3.9-eclipse-temurin-25 AS build
 WORKDIR /src
 
 # 先只 copy pom 抓依賴，讓 Docker layer cache 在只改程式碼時不用重抓。
@@ -35,7 +35,7 @@ RUN mvn -B -f server/pom.xml clean package -DskipTests
 
 
 # --- Stage 3: runtime -------------------------------------------------
-FROM eclipse-temurin:21-jre
+FROM eclipse-temurin:25-jre
 RUN groupadd -r -g 10001 app && useradd -r -u 10001 -g app -m app \
  && apt-get update && apt-get install -y --no-install-recommends curl \
  && rm -rf /var/lib/apt/lists/*
