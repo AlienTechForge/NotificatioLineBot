@@ -87,7 +87,7 @@ import java.util.Set;
  * 反過來若刻意避開快取每次都重新登入，代價是每按一次測試就多送一次帳密給 Cognito，
  * 把使用者推向帳號鎖定門檻——那才是真正該防的副作用。
  *
- * <h2>成功時回傳原始 body（截斷至 {@value #MAX_TEST_BODY_BYTES} 位元組）</h2>
+ * <h2>成功時回傳原始 body（JSON 截斷至 {@value #MAX_TEST_BODY_BYTES} 位元組，HTML 不截斷）</h2>
  *
  * <p>見 {@code Docs/plan/12-API監控易用性升級.md} §4.2：後台要把試跑抓到的回應渲染成
  * 可展開的樹，點節點插入 JsonPointer，不再需要使用者手打一個「種子」pointer 才能展開。
@@ -196,19 +196,25 @@ public class ApiMonitorTestRunner {
     /**
      * {@code HTML} 監控的試跑。有規則沒選到東西時仍帶著 body 與每條規則的符合數——
      * 少了這些，使用者沒有任何線索可以修正選擇器。
+     *
+     * <p>零條規則是「點選取值」的第一步：只抓網頁讓後台畫出預覽，不取值也不渲染訊息。
+     *
+     * <p>body 不套 {@link #MAX_TEST_BODY_BYTES}：截斷的 HTML 後半段會點不到。大小仍受抓取
+     * 上限（{@code app.monitor.max-body-bytes}）限制。
      */
     private MonitorTestOutcome previewHtml(TestConfig config, FetchResult.Success success) {
         HtmlExtractor.Extraction extraction = HtmlExtractor.extract(success.body(), config.extractRules());
-        BoundedBody body = boundBody(success.body());
+        String body = success.body();
+        int bodyLength = body.getBytes(StandardCharsets.UTF_8).length;
         if (!extraction.complete()) {
             return new MonitorTestOutcome.ParseFailed(extraction.failureDetail(), success.httpStatus(),
-                    body.text(), body.truncated(), body.originalLength(), extraction.matchCounts());
+                    body, false, bodyLength, extraction.matchCounts());
         }
-        String message = messageTemplate.render(config.messageTemplate(), new MessageTemplate.RenderContext(
-                config.name(), extraction.values(), Map.of(), Map.of()));
+        String message = config.extractRules().isEmpty() ? null
+                : messageTemplate.render(config.messageTemplate(), new MessageTemplate.RenderContext(
+                        config.name(), extraction.values(), Map.of(), Map.of()));
         return new MonitorTestOutcome.Success(success.httpStatus(), extraction.values(), List.of(), message,
-                body.text(), body.truncated(), body.originalLength(), config.computedValues(),
-                extraction.matchCounts());
+                body, false, bodyLength, config.computedValues(), extraction.matchCounts());
     }
 
     private MonitorTestOutcome.Success previewFingerprintMode(TestConfig config, FetchResult.Success success) {

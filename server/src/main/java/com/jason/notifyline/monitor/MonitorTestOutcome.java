@@ -89,9 +89,9 @@ public sealed interface MonitorTestOutcome {
      *                         其他模式恆為空清單；{@code item_pointer} / {@code item_key_pointer}
      *                         尚未設定時也是空清單（見 {@link ApiMonitorTestRunner} 的說明——
      *                         這時前端要靠 {@code body} 畫樹，還沒有項目可以預覽）
-     * @param renderedMessage  渲染後的訊息；{@code NEW_ITEMS} 模式是多個項目串接後的結果，
+     * @param renderedMessage  渲染後的訊息；HTML 沒有任何規則時為 {@code null}；{@code NEW_ITEMS} 模式是多個項目串接後的結果，
      *                         規則同 {@code ApiMonitorRunner.buildNewItemsMessage}
-     * @param body             抓到的原始回應內容，超過 256 KB（{@code ApiMonitorTestRunner}
+     * @param body             抓到的原始回應內容。HTML 不截斷；JSON 超過 256 KB（{@code ApiMonitorTestRunner}
      *                         的 {@code MAX_TEST_BODY_BYTES}）時被截斷；見類別註解「這是刻意
      *                         放寬的例外」。<strong>絕不寫入任何資料表、絕不出現在任何 log</strong>
      * @param bodyTruncated    {@code body} 是否已被截斷。截斷只影響回給瀏覽器的這一份拷貝，

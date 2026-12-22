@@ -221,11 +221,6 @@ class AdminMonitorHtmlIT extends PostgresIntegrationTest {
         cases.add(arguments("WHOLE_BODY", Map.of("compareMode", "WHOLE_BODY")));
         cases.add(arguments("NEW_ITEMS",
                 Map.of("compareMode", "NEW_ITEMS", "itemPointer", "/items", "itemKeyPointer", "/id")));
-        cases.add(arguments("沒有規則", Map.of("extractRules", List.of())));
-        Map<String, Object> nullRules = new HashMap<>();
-        nullRules.put("extractRules", null);
-        cases.add(arguments("規則為 null", nullRules));
-
         cases.add(arguments("沒有 selector", rules(rule())));
         cases.add(arguments("selector 為 null", rules(rule("selector", null))));
         cases.add(arguments("多餘的 pointer", rules(rule("selector", "#s", "pointer", "/status"))));
@@ -282,6 +277,25 @@ class AdminMonitorHtmlIT extends PostgresIntegrationTest {
         overrides.put("extractRules", List.of(rule("pointer", "/status", "selector", null, "attribute", null)));
 
         create(overrides);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @DisplayName("HTML 監控沒有任何規則：建立與更新回 400（試跑可以，見 AdminMonitorHtmlTestEndpointIT）")
+    void htmlWithoutRules_cannotBeSaved(boolean nullRules) throws Exception {
+        Long existing = create(jsonFormat());
+        Map<String, Object> overrides = new HashMap<>();
+        overrides.put("extractRules", nullRules ? null : List.of());
+
+        for (MockHttpServletRequestBuilder endpoint : List.of(
+                post("/admin/api/monitors"), put("/admin/api/monitors/{id}", existing))) {
+            send(endpoint, request(overrides))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.error.code").value("VALIDATION_ERROR"));
+        }
+
+        assertThat(monitors.findAll()).singleElement()
+                .satisfies(m -> assertThat(m.getResponseFormat()).isEqualTo(ResponseFormat.JSON));
     }
 
     // ------------------------------------------------------------ 切換格式
