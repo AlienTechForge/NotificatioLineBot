@@ -1,5 +1,7 @@
 package com.jason.notifyline.monitor.domain;
 
+import com.fasterxml.jackson.annotation.JsonCreator;
+
 /**
  * 監控預期目標回傳的格式。見 {@code Docs/plan/adr/0014-監控支援-HTML-回應.md}。
  *
@@ -16,5 +18,11 @@ public enum ResponseFormat {
      * 一般網頁。用 CSS 選擇器取值，只能搭配 {@link CompareMode#EXTRACTED}
      * （{@code api_monitor_html_mode_chk}）——整頁雜湊會被 token、時間戳洗版。
      */
-    HTML
+    HTML;
+
+    /** 只接受名稱。少了這個，Jackson 會把數字當成列舉的序號，{@code 1} 就變成 HTML。 */
+    @JsonCreator
+    static ResponseFormat of(String name) {
+        return valueOf(name);
+    }
 }
