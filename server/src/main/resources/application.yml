@@ -86,6 +86,10 @@ app:
     # 租約長度：取件後把 next_attempt_at 推到這麼久之後，避免下一輪重複取到
     # 同一批。必須明顯長於一次 LINE 呼叫的最壞耗時。
     lease: ${APP_DISPATCH_LEASE:PT2M}
+    # 暫時性失敗（LINE 5xx、逾時、連不上）後每次重試前等多久，逗號分隔、依序使用。
+    # 用完還是失敗才標 FAILED，所以嘗試次數上限是個數加一；預設合計約 51 分鐘。
+    # 總和要遠小於 24 小時：LINE 只在這段時間內認得同一把 retry key。
+    retry-backoff: ${APP_DISPATCH_RETRY_BACKOFF:PT10S,PT1M,PT5M,PT15M,PT30M}
 
   # API 監控輪詢（T11）。見 11-API監控輪詢設計 §9。獨立執行緒池與排程，
   # 不共用派送器的 —— 一個慢掉的第三方 API 不該拖慢 LINE 發送。

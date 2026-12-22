@@ -359,6 +359,7 @@ nginx 以 `map $http_x_admin_gate $admin_denied` 比對，不符即 `return 403`
 | `APP_ADMIN_PASSWORD` | `AdminAuthProperties.password` | 管理介面密碼明文，啟動時 bcrypt 雜湊 | 否 | 空 | ✅ | —（應用啟動時驗證 ≥12 字元） |
 | `APP_DISPATCH_POLL_INTERVAL` | `DispatchProperties.pollInterval` | 派送器排程取件間隔（最壞延遲） | 否 | `PT10S` | ✅ | ❌ |
 | `APP_DISPATCH_BATCH_LIMIT` | `DispatchProperties.batchLimit` | 單輪取幾批（`≤0` 回退 10） | 否 | `10` | ✅ | ❌ |
+| `APP_DISPATCH_RETRY_BACKOFF` | `DispatchProperties.retryBackoff` | 暫時性失敗後每次重試前等多久，逗號分隔；用完才標 `FAILED`（留空回退預設，含負值拒絕啟動）。見 [07 §4.1](07-非同步與可靠性設計.md#41-派送的退避策略) | 否 | `PT10S,PT1M,PT5M,PT15M,PT30M` | ✅ | ❌ |
 | `LINE_RATE_LIMIT_PER_SECOND` | `LineApiProperties.rateLimitPerSecond` | 我方主動限速（LINE multicast 上限 200 req/s，只用一半） | 否 | `100`（`≤0` 回退 100） | ✅ | ❌ |
 | `SPRING_PROFILES_ACTIVE` | Spring 內建 | 啟用的 profile | **是**（prod） | 無 | ✅ | — |
 | `APP_DISPATCH_LEASE` | `DispatchProperties.lease` | 取件租約，把 `next_attempt_at` 推後以避免重複取件 | 否 | `PT2M` | **❌ 缺** | ❌ |
@@ -448,6 +449,7 @@ APP_ADMIN_PASSWORD=
 # ── 派送 ──────────────────────────────────────────
 APP_DISPATCH_POLL_INTERVAL=PT10S
 APP_DISPATCH_BATCH_LIMIT=10
+APP_DISPATCH_RETRY_BACKOFF=PT10S,PT1M,PT5M,PT15M,PT30M
 LINE_RATE_LIMIT_PER_SECOND=100
 
 # ── 資料庫 ────────────────────────────────────────

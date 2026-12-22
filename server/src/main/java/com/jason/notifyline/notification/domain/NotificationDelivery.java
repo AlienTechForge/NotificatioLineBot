@@ -27,9 +27,6 @@ import java.util.UUID;
 @Table(name = "notification_delivery")
 public class NotificationDelivery {
 
-    /** 退避間隔：1、2、4、8、16 秒，之後放棄。 */
-    public static final int MAX_ATTEMPTS = 5;
-
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
@@ -129,20 +126,24 @@ public class NotificationDelivery {
     /**
      * 暫時性失敗：排入重試，或用盡次數後標為失敗。
      *
+     * @param backoff     第 n 次失敗後等 {@code backoff[n-1]} 再試；失敗次數超過個數就放棄。
+     *                    來自 {@code app.dispatch.retry-backoff}
      * @param jitterRatio ±20% 的抖動，避免大量批次在同一時刻同時重試造成尖峰
      */
-    public void scheduleRetry(String errorCode, String errorMessage, Instant now, double jitterRatio) {
+    public void scheduleRetry(String errorCode, String errorMessage, Instant now,
+                              List<Duration> backoff, double jitterRatio) {
         this.attemptCount++;
         this.errorCode = errorCode;
         this.errorMessage = truncate(errorMessage);
 
-        if (attemptCount >= MAX_ATTEMPTS) {
+        if (attemptCount > backoff.size()) {
             this.status = DeliveryStatus.FAILED;
             this.sentAt = now;
             return;
         }
         this.status = DeliveryStatus.PENDING;
-        this.nextAttemptAt = now.plus(backoff(attemptCount, jitterRatio));
+        long millis = (long) (backoff.get(attemptCount - 1).toMillis() * (1.0 + jitterRatio));
+        this.nextAttemptAt = now.plusMillis(millis);
     }
 
     /**
@@ -167,13 +168,6 @@ public class NotificationDelivery {
     public void deferForCircuitBreaker(Instant retryAt) {
         this.status = DeliveryStatus.PENDING;
         this.nextAttemptAt = retryAt;
-    }
-
-    /** 1、2、4、8 秒 …… 加上 ±20% 抖動。 */
-    static Duration backoff(int attempt, double jitterRatio) {
-        long base = 1L << Math.min(attempt - 1, 10);
-        long millis = (long) (base * 1000 * (1.0 + jitterRatio));
-        return Duration.ofMillis(Math.max(500, millis));
     }
 
     private static String truncate(String message) {

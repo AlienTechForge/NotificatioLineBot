@@ -14,6 +14,7 @@ import com.jason.notifyline.notification.domain.NotificationDeliveryRepository;
 import com.jason.notifyline.notification.domain.NotificationRepository;
 import com.jason.notifyline.notification.domain.NotificationStatus;
 import com.jason.notifyline.common.TargetType;
+import com.jason.notifyline.config.DispatchProperties;
 import com.jason.notifyline.support.PostgresIntegrationTest;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import mockwebserver3.MockResponse;
@@ -85,6 +86,8 @@ class DeliveryDispatchIT extends PostgresIntegrationTest {
     private LineUserRepository lineUserRepository;
     @Autowired
     private CircuitBreaker lineCircuitBreaker;
+    @Autowired
+    private DispatchProperties dispatchProperties;
     @Autowired
     private Clock clock;
 
@@ -229,7 +232,8 @@ class DeliveryDispatchIT extends PostgresIntegrationTest {
         var delivery = deliveries.findAll().getFirst();
         assertThat(delivery.getStatus()).isEqualTo(DeliveryStatus.PENDING);
         assertThat(delivery.getAttemptCount()).isEqualTo(1);
-        assertThat(delivery.getNextAttemptAt()).isAfter(before);
+        // 第一段預設 10 秒，抖動最多少 20%
+        assertThat(delivery.getNextAttemptAt()).isAfter(before.plusSeconds(7));
         assertThat(delivery.getErrorCode()).isEqualTo("LINE_SERVER_ERROR");
     }
 
@@ -329,19 +333,30 @@ class DeliveryDispatchIT extends PostgresIntegrationTest {
     }
 
     @Test
-    @DisplayName("用盡 5 次重試後標為 FAILED")
+    @DisplayName("重試清單用完還是失敗才標 FAILED，通知跟著結案")
     void exhaustedRetriesFail() {
-        submit(TargetType.OWNER, "x");
+        var accepted = submit(TargetType.OWNER, "x");
+        int retries = dispatchProperties.retryBackoff().size();
 
-        for (int attempt = 0; attempt < 5; attempt++) {
+        for (int attempt = 0; attempt < retries; attempt++) {
             LINE.enqueue(error(503, "unavailable"));
             forceDue();
             dispatcher.runOnce();
         }
+        // 重試還沒用完：仍在排隊，通知也還沒結案
+        assertThat(deliveries.findAll().getFirst().getStatus()).isEqualTo(DeliveryStatus.PENDING);
+        assertThat(notifications.findById(accepted.notificationId()).orElseThrow().getStatus())
+                .isEqualTo(NotificationStatus.SENDING);
+
+        LINE.enqueue(error(503, "unavailable"));
+        forceDue();
+        dispatcher.runOnce();
 
         var delivery = deliveries.findAll().getFirst();
-        assertThat(delivery.getAttemptCount()).isEqualTo(5);
+        assertThat(delivery.getAttemptCount()).isEqualTo(retries + 1);
         assertThat(delivery.getStatus()).isEqualTo(DeliveryStatus.FAILED);
+        assertThat(notifications.findById(accepted.notificationId()).orElseThrow().getStatus())
+                .isEqualTo(NotificationStatus.FAILED);
     }
 
     @Test
@@ -481,7 +496,7 @@ class DeliveryDispatchIT extends PostgresIntegrationTest {
         return request;
     }
 
-    /** 把待送批次的退避時間拉到現在，免得測試真的等 1~16 秒。 */
+    /** 把待送批次的退避時間拉到現在，免得測試真的等上幾十分鐘。 */
     private void forceDue() {
         List<com.jason.notifyline.notification.domain.NotificationDelivery> pending =
                 deliveries.findAll().stream()
