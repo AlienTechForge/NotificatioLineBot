@@ -6,43 +6,98 @@ import com.jason.notifyline.client.ClientStatus;
 import com.jason.notifyline.lineuser.LineUserRepository;
 import com.jason.notifyline.lineuser.LineUserStatus;
 import com.jason.notifyline.support.PostgresIntegrationTest;
-import org.junit.jupiter.api.BeforeEach;
+import mockwebserver3.Dispatcher;
+import mockwebserver3.MockResponse;
+import mockwebserver3.MockWebServer;
+import mockwebserver3.RecordedRequest;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Base64;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
  * LINE Webhook 端到端。見 {@code Docs/plan/08-測試計畫.md} §3.6。
  *
- * <p>自己用 channel secret 簽 webhook 請求，完整走過 SDK 的驗簽路徑 ——
- * 不打真實 LINE API。
+ * <p>自己用 channel secret 簽 webhook 請求，完整走過 SDK 的驗簽路徑。回覆與 profile
+ * 查詢打到本機的 MockWebServer，每個測試都要用 {@link #expectLineCalls} 交代它觸發了
+ * 哪些 LINE 呼叫；沒交代的呼叫會讓測試失敗。
  */
 @DisplayName("LINE Webhook（整合）")
 @AutoConfigureMockMvc
 class LineWebhookIT extends PostgresIntegrationTest {
 
     private static final String WEBHOOK_PATH = "/line/webhook";
+    private static final String REPLY_PATH = "/v2/bot/message/reply";
+    private static final String PROFILE_PATH = "/v2/bot/profile/";
     private static final String USER_ID = "U0000000000000000000000000000000a";
     private static final String DESTINATION = "U00000000000000000000000000000099";
+
+    private static final String DISPLAY_NAME = "測試使用者";
+
+    private static final MockWebServer LINE = new MockWebServer();
+
+    static {
+        LINE.setDispatcher(new Dispatcher() {
+            @Override
+            public MockResponse dispatch(RecordedRequest request) {
+                String body = request.getTarget().startsWith(PROFILE_PATH)
+                        ? "{\"userId\":\"%s\",\"displayName\":\"%s\"}".formatted(
+                                request.getTarget().substring(PROFILE_PATH.length()), DISPLAY_NAME)
+                        : "{\"sentMessages\":[]}";
+                return new MockResponse.Builder()
+                        .addHeader("Content-Type", "application/json").body(body).build();
+            }
+        });
+        try {
+            LINE.start();
+        } catch (IOException e) {
+            throw new IllegalStateException("無法啟動 LINE 打樁伺服器", e);
+        }
+    }
+
+    @DynamicPropertySource
+    static void lineEndpoint(DynamicPropertyRegistry registry) {
+        registry.add("line.bot.api-end-point", () -> LINE.url("/").toString());
+    }
+
+    @AfterAll
+    static void stopLine() {
+        LINE.close();
+    }
 
     @Value("${line.bot.channel-secret}")
     private String channelSecret;
 
     @Autowired
     private MockMvc mockMvc;
+    @Autowired
+    private ObjectMapper objectMapper;
     @Autowired
     private LineUserRepository lineUserRepository;
     @Autowired
@@ -51,12 +106,63 @@ class LineWebhookIT extends PostgresIntegrationTest {
     private ClientService clientService;
     @Autowired
     private WebhookEventRepository webhookEventRepository;
+    @Autowired
+    @Qualifier("notifyTaskExecutor")
+    private ThreadPoolTaskExecutor asyncExecutor;
 
-    @BeforeEach
-    void setUp() {
-        webhookEventRepository.deleteAll();
-        clientRepository.deleteAll();
-        lineUserRepository.deleteAll();
+    // -------------------------------------------------------- LINE 打樁
+
+    /**
+     * 等到剛好這些 LINE 呼叫都發生，而且背景的 profile 同步已寫完資料庫。
+     *
+     * <p>profile 同步是 {@code @Async} 的：不等它做完就往下走，它會在後續步驟（甚至下一個
+     * 測試）中途寫回 {@code line_user}，把剛改好的狀態蓋掉。
+     *
+     * @param replyTexts 依序預期的回覆內容（比對開頭）
+     */
+    private void expectLineCalls(int profiles, String... replyTexts) throws InterruptedException {
+        List<String> replies = new ArrayList<>();
+        int profileCalls = 0;
+        for (int i = 0; i < profiles + replyTexts.length; i++) {
+            RecordedRequest request = LINE.takeRequest(5, TimeUnit.SECONDS);
+            assertThat(request).as("第 %d 個 LINE 呼叫沒有發生", i + 1).isNotNull();
+            if (request.getTarget().equals(REPLY_PATH)) {
+                assertThat(request.getMethod()).isEqualTo("POST");
+                JsonNode body = objectMapper.readTree(request.getBody().utf8());
+                assertThat(body.get("messages")).hasSize(1);
+                replies.add(body.get("messages").get(0).get("text").asString());
+            } else {
+                assertThat(request.getMethod()).isEqualTo("GET");
+                assertThat(request.getTarget()).isEqualTo(PROFILE_PATH + USER_ID);
+                profileCalls++;
+            }
+        }
+        assertThat(profileCalls).isEqualTo(profiles);
+        assertThat(replies).hasSameSizeAs(replyTexts);
+        for (int i = 0; i < replyTexts.length; i++) {
+            assertThat(replies.get(i)).startsWith(replyTexts[i]);
+        }
+        awaitAsyncWork();
+        if (profiles > 0) {
+            assertThat(lineUserRepository.findById(USER_ID).orElseThrow().getDisplayName())
+                    .isEqualTo(DISPLAY_NAME);
+        }
+    }
+
+    private void awaitAsyncWork() {
+        await().pollDelay(Duration.ZERO).pollInterval(Duration.ofMillis(5)).until(() ->
+                asyncExecutor.getActiveCount() == 0 && asyncExecutor.getQueueSize() == 0);
+    }
+
+    @AfterEach
+    void noUnexpectedLineCalls() throws InterruptedException {
+        awaitAsyncWork();
+        List<String> unexpected = new ArrayList<>();
+        RecordedRequest request;
+        while ((request = LINE.takeRequest(0, TimeUnit.MILLISECONDS)) != null) {
+            unexpected.add(request.getRequestLine());
+        }
+        assertThat(unexpected).as("測試沒有交代的 LINE 呼叫").isEmpty();
     }
 
     // ------------------------------------------------------------ 簽章工具
@@ -125,6 +231,7 @@ class LineWebhookIT extends PostgresIntegrationTest {
     @DisplayName("正確簽章的 follow 事件：使用者建立且為 ACTIVE")
     void followEvent_createsActiveUser() throws Exception {
         send(followEvent("evt-follow-1", USER_ID));
+        expectLineCalls(1, "歡迎加入！");
 
         assertThat(lineUserRepository.findById(USER_ID)).hasValueSatisfying(user -> {
             assertThat(user.getStatus()).isEqualTo(LineUserStatus.ACTIVE);
@@ -173,6 +280,7 @@ class LineWebhookIT extends PostgresIntegrationTest {
                         .content(body))
                 .andExpect(status().isOk());
 
+        expectLineCalls(1, "歡迎加入！");
         assertThat(lineUserRepository.findById(USER_ID)).isPresent();
     }
 
@@ -185,6 +293,7 @@ class LineWebhookIT extends PostgresIntegrationTest {
 
         send(body);
         send(body);
+        expectLineCalls(1, "歡迎加入！");
 
         assertThat(webhookEventRepository.count()).isEqualTo(1);
         assertThat(webhookEventRepository.findById("evt-dup")).isPresent();
@@ -194,6 +303,7 @@ class LineWebhookIT extends PostgresIntegrationTest {
     @DisplayName("不同 webhookEventId 各自處理")
     void differentEventIds_bothProcessed() throws Exception {
         send(followEvent("evt-a", USER_ID));
+        expectLineCalls(1, "歡迎加入！");
         send(unfollowEvent("evt-b", USER_ID));
 
         assertThat(webhookEventRepository.count()).isEqualTo(2);
@@ -205,6 +315,7 @@ class LineWebhookIT extends PostgresIntegrationTest {
     @DisplayName("unfollow：使用者標 BLOCKED，且其 ACTIVE 金鑰連帶停用")
     void unfollow_blocksUserAndDisablesClient() throws Exception {
         send(followEvent("evt-f1", USER_ID));
+        expectLineCalls(1, "歡迎加入！");
         ClientService.IssuedClient issued = clientService.create(
                 ClientService.CreateClientCommand.forUser("jason", USER_ID, null));
 
@@ -220,11 +331,13 @@ class LineWebhookIT extends PostgresIntegrationTest {
     @DisplayName("封鎖後重新加好友：回到 ACTIVE，但金鑰「不會」自動恢復")
     void refollow_reactivatesUserButNotClient() throws Exception {
         send(followEvent("evt-f2", USER_ID));
+        expectLineCalls(1, "歡迎加入！");
         ClientService.IssuedClient issued = clientService.create(
                 ClientService.CreateClientCommand.forUser("jason", USER_ID, null));
         send(unfollowEvent("evt-u2", USER_ID));
 
         send(followEvent("evt-f3", USER_ID));
+        expectLineCalls(1, "歡迎加入！");
 
         assertThat(lineUserRepository.findById(USER_ID).orElseThrow().getStatus())
                 .isEqualTo(LineUserStatus.ACTIVE);
@@ -239,6 +352,7 @@ class LineWebhookIT extends PostgresIntegrationTest {
     @DisplayName("文字訊息：使用者會被 upsert 成 ACTIVE")
     void textMessage_upsertsUser() throws Exception {
         send(textMessageEvent("evt-msg-1", USER_ID, "說明"));
+        expectLineCalls(0, "可用指令：");
 
         assertThat(lineUserRepository.findById(USER_ID)).hasValueSatisfying(user ->
                 assertThat(user.getStatus()).isEqualTo(LineUserStatus.ACTIVE));

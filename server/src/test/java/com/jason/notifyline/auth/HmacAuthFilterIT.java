@@ -2,7 +2,6 @@ package com.jason.notifyline.auth;
 
 import com.jason.notifyline.client.ClientRepository;
 import com.jason.notifyline.client.ClientService;
-import com.jason.notifyline.lineuser.LineUserRepository;
 import com.jason.notifyline.support.PostgresIntegrationTest;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -66,8 +65,6 @@ class HmacAuthFilterIT extends PostgresIntegrationTest {
     @Autowired
     private ClientRepository clientRepository;
     @Autowired
-    private LineUserRepository lineUserRepository;
-    @Autowired
     private RequestNonceRepository nonceRepository;
     @Autowired
     private Clock clock;
@@ -79,10 +76,6 @@ class HmacAuthFilterIT extends PostgresIntegrationTest {
 
     @BeforeEach
     void setUp() {
-        nonceRepository.deleteAll();
-        clientRepository.deleteAll();
-        lineUserRepository.deleteAll();
-
         ClientService.IssuedClient issued = clientService.create(
                 ClientService.CreateClientCommand.forService("test-svc", null));
         clientId = issued.clientId();

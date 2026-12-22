@@ -1,23 +1,17 @@
 package com.jason.notifyline.admin;
 
 import com.jason.notifyline.auth.SecretCipher;
-import com.jason.notifyline.client.ClientRepository;
 import com.jason.notifyline.client.ClientService;
 import com.jason.notifyline.monitor.domain.ApiMonitor;
 import com.jason.notifyline.monitor.domain.ApiMonitorRepository;
-import com.jason.notifyline.monitor.domain.ApiMonitorRunRepository;
 import com.jason.notifyline.monitor.domain.CompareMode;
 import com.jason.notifyline.monitor.domain.ComputedField;
 import com.jason.notifyline.monitor.domain.ComputedStep;
 import com.jason.notifyline.monitor.domain.ExtractRule;
 import com.jason.notifyline.monitor.domain.HashAlgorithm;
 import com.jason.notifyline.monitor.domain.HashEncoding;
-import com.jason.notifyline.monitor.domain.SeenItemRepository;
 import com.jason.notifyline.monitor.secret.MonitorSecretRepository;
-import com.jason.notifyline.notification.domain.NotificationDeliveryRepository;
-import com.jason.notifyline.notification.domain.NotificationRepository;
 import com.jason.notifyline.support.PostgresIntegrationTest;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -77,17 +71,7 @@ class AdminMonitorIT extends PostgresIntegrationTest {
     @Autowired
     private ClientService clientService;
     @Autowired
-    private ClientRepository clientRepository;
-    @Autowired
     private ApiMonitorRepository monitors;
-    @Autowired
-    private ApiMonitorRunRepository monitorRuns;
-    @Autowired
-    private SeenItemRepository seenItems;
-    @Autowired
-    private NotificationRepository notifications;
-    @Autowired
-    private NotificationDeliveryRepository deliveries;
     @Autowired
     private SecretCipher secretCipher;
     @Autowired
@@ -99,23 +83,7 @@ class AdminMonitorIT extends PostgresIntegrationTest {
 
     @BeforeEach
     void setUp() {
-        cleanUp();
         clientId = clientService.create(ClientService.CreateClientCommand.forService("svc", null)).clientId();
-    }
-
-    /** 理由同 {@code ApiMonitorStoreIT}：整個 JVM 共用同一個 Postgres 容器。 */
-    @AfterEach
-    void tearDown() {
-        cleanUp();
-    }
-
-    private void cleanUp() {
-        seenItems.deleteAll();
-        monitorRuns.deleteAll();
-        monitors.deleteAll();
-        deliveries.deleteAll();
-        notifications.deleteAll();
-        clientRepository.deleteAll();
     }
 
     private static RequestPostProcessor admin() {

@@ -1,6 +1,6 @@
 # 09 — CI/CD 與維運
 
-> 校訂日期：2026-09-21。依 2026-09-21 main 的程式碼核對；歷史方案與未實作項目另行標示。
+> 校訂日期：2026-12-22（§1～§3、§6.4）；其餘 2026-09-21。依當時 main 的程式碼核對；歷史方案與未實作項目另行標示。
 
 ← [文件索引](README.md) ｜ 前一份 [08-測試計畫](08-測試計畫.md)
 
@@ -11,19 +11,21 @@
 ## 1. 部署架構
 
 見 [ADR-0006](adr/0006-CICD-採-self-hosted-runner.md)、
-[ADR-0010](adr/0010-CICD-改採-GHCR-加-SSH-部署.md) 與
-[ADR-0013](adr/0013-公開原始碼與私人維運分離.md)。原始碼 repo 與 production workflow 分離：
+[ADR-0010](adr/0010-CICD-改採-GHCR-加-SSH-部署.md)、
+[ADR-0013](adr/0013-公開原始碼與私人維運分離.md) 與
+[ADR-0016](adr/0016-主機端觸發部署.md)。原始碼 repo 與 production workflow 分離：
 
 ```text
 public NotificatioLineBot main
-   │  私人 workflow 每 10 分鐘讀取 exact SHA
+   │  主機端觸發（安裝後幾分鐘內）或排程（實際間隔可達數小時）
    ▼
 private NotificatioLineBot-Operations
-   ├── detect  self-hosted：比對 $DEPLOY_PATH/.public-source-sha
+   ├── detect  self-hosted：比對 .public-source-sha 與 .failed-source-sha
    ├── test    GitHub-hosted：mvn verify
    ├── image   GitHub-hosted：建置私人 GHCR sha-<12碼SHA>
-   └── deploy  self-hosted：沿用主機 .env → pull + up -d
-               → 健康檢查 → 成功記錄 SHA；失敗回滾
+   ├── deploy  self-hosted：沿用主機 .env → pull → up -d
+   │           → 驗證 → 成功記錄 SHA；失敗還原並再驗證
+   └── notify  GitHub-hosted：失敗開 issue，恢復後關閉
 ```
 
 公開 repo 不含 workflow 且 Actions 已停用。本專案的 self-hosted jobs 只存在私人 Operations repo，
@@ -34,20 +36,24 @@ private NotificatioLineBot-Operations
 
 ## 2. Workflow
 
-公開 repo 的 `.github/workflows/` 已移除。私人 Operations repo 有兩個 workflow：
+公開 repo 的 `.github/workflows/` 已移除。私人 Operations repo 有四個 workflow：
 
 | 檔案 | name | 觸發 | 用途 |
 |---|---|---|---|
-| `.github/workflows/deploy.yml` | `Sync public main and deploy` | 每 10 分鐘排程、`workflow_dispatch` | `detect` → `test` → `image` → `deploy` |
+| `.github/workflows/deploy.yml` | `Sync public main and deploy` | 排程（設定每 10 分鐘，實際間隔可達數小時）、`workflow_dispatch`（手動或主機端觸發） | `detect` → `test` → `image` → `deploy` → `notify` |
 | `.github/workflows/admin.yml` | `Production operations` | **僅** `workflow_dispatch` | `status`、`logs`、`restart` |
+| `.github/workflows/verify.yml` | `Verify public commit` | **僅** `workflow_dispatch` | 合併前對指定的公開 commit 跑 `mvn verify`；只對看過 diff 的 commit 執行 |
+| `.github/workflows/test.yml` | `Test deployment scripts` | Operations repo 的 `pull_request` | 以替身測試部署、回滾與通知腳本 |
 
-兩者共用 `notifyline-production` concurrency group 且 `cancel-in-progress: false`，避免部署和重啟交錯。
+前兩者共用 `notifyline-production` concurrency group 且 `cancel-in-progress: false`，避免部署和重啟交錯。
 所有外部 action 都固定完整 commit SHA，workflow 只使用 `actions/*` 與 `docker/*` 官方 action。
 
 ### 2.1 `detect` 與 `test`
 
 `detect` 在 self-hosted runner 以 `git ls-remote` 讀取公開 `main` SHA，與主機上的
-`.public-source-sha` 比較。SHA 相同時後續 jobs 全部跳過；手動 dispatch 的 `force=true` 可強制重跑。
+`.public-source-sha` 比較。SHA 相同時後續 jobs 全部跳過。
+SHA 等於 `.failed-source-sha`（上次換過容器後失敗）時也跳過，避免同一個壞版本反覆停機；公開 `main` 前進後
+自動恢復。手動 dispatch 的 `force=true` 兩種情況都會重跑。
 
 有新 SHA 時，`test` 在 `ubuntu-latest` checkout 該**確切 commit**，設定 Java 25 並執行
 `mvn -B -ntp -f server/pom.xml verify`。JaCoCo 報告保留 14 天。
@@ -61,7 +67,7 @@ private NotificatioLineBot-Operations
 |---|---|
 | surefire | `*Test` 單元測試 |
 | failsafe | `*IT` 整合測試（Testcontainers 起真的 PostgreSQL） |
-| jacoco `check` | 覆蓋率門檻（整體 80% / `auth` 95%），不達標直接失敗 |
+| jacoco `check` | 覆蓋率門檻（整體 80% / `auth` 95% / `notification.dispatch` 90%），不達標直接失敗 |
 
 **跑在 GitHub-hosted 是刻意的**：測試自備資料庫，不和正式服務競爭資源。公開 PR 不會觸發
 任何 workflow；只有公開 `main` 的 SHA 能進入私人流程。
@@ -94,17 +100,17 @@ ghcr.io/alientechforge/notificationlinebot-operations:latest
 1. checkout 公開 repo 的 exact SHA
 2. 解析 TARGET=${DEPLOY_PATH_OVERRIDE:-$HOME/notifyline}
 3. 確認 .env 存在、權限為 600、Docker 可用，四個必要 secret 非空
-4. 複製 docker-compose.prod.yml 到部署目錄
-5. 記下目前 image，使用私人 repo GITHUB_TOKEN 登入私人 GHCR
-6. pull immutable image 並 docker compose up -d
-7. 最多 180 秒健康檢查；失敗回滾前一個 image
-8. 成功才寫入 .public-source-sha
+4. 使用私人 repo GITHUB_TOKEN 登入私人 GHCR，pull immutable image；拉不到就結束，不動正式環境
+5. 備份目前的 compose，換上新的 docker-compose.prod.yml，docker compose up -d
+6. 最多 180 秒驗證三件事：health 回 UP、容器 healthy、執行中 image 等於目標
+7. 成功才寫入 .public-source-sha，並清掉 .failed-source-sha
+8. 失敗則 compose 與 image 一起還原，用同樣條件再驗證；換過容器就把 SHA 寫入 .failed-source-sha
 ```
 
 workflow 不會建立或改寫 `.env`，也不會把值輸出到 log。`DEPLOY_PATH` 是唯一需要的 repository
 variable；其餘正式設定由部署者直接管理主機檔案。這也讓 GitHub Secrets 不再成為正式機密的第二份副本。
 
-回滾只換回 image，不回滾資料庫 schema。若 migration 已不相容，仍要以向前修復處理。
+回滾還原 compose 與 image，不回滾資料庫 schema，部署前也沒有備份資料庫。若 migration 已不相容，仍要以向前修復處理。
 
 ### 2.4 `admin.yml`（手動維運）
 
@@ -144,7 +150,8 @@ Operations repo 只需內建 `GITHUB_TOKEN` 推／拉自己的私人 GHCR packag
 | **公開 repo 停用 Actions** | Fork PR 無法執行 workflow；approval policy 是第二層防護 |
 | 不使用 `pull_request_target`／`repository_dispatch` | 不讓公開事件攜帶私人 token 或執行 production workflow |
 | 第三方 action 釘完整 SHA | 降低浮動 tag 被改指向的供應鏈風險 |
-| `permissions` 逐 job 最小化 | test 只讀 contents；image 才可寫 packages；deploy 只讀 packages |
+| `permissions` 逐 job 最小化 | test 只讀 contents；image 才可寫 packages；deploy 只讀 packages；notify 才可寫 issues |
+| 主機端觸發的 token 只給 Operations repo 的 Actions 讀寫，只存主機、權限 600 | 外洩時不能改程式碼，也讀不到正式設定 |
 | self-hosted 只做 detect／deploy／維運 | 公開來源的 build 與測試在隔離的 GitHub-hosted runner |
 
 
@@ -635,11 +642,13 @@ deploy job 的 180 秒健康檢查迴圈（`127.0.0.1:$APP_PORT`）、
 
 ### 6.4 自我監控告警（Phase 2）
 
-> 🔴 **目前完全沒有告警。**
+> 🔴 **服務執行期間完全沒有告警。** 只有部署失敗會通知：Operations repo 會開一張
+> `deploy-failure` issue，下一次部署成功時自動關閉。self-hosted runner 離線時部署只會排隊、
+> 不會失敗，所以不會有 issue。
 >
-> 現存的健康檢查只有兩處：部署當下的 180 秒迴圈（跑完就結束），
-> 以及 docker 的 `healthcheck`（只會重啟容器）。
-> **沒有外部 uptime 監控、沒有任何通知管道。**
+> 現存的健康檢查只有兩處：部署當下的驗證（跑完就結束），
+> 以及 docker 的 `healthcheck`（只標示狀態，不會重啟容器）。
+> **沒有外部 uptime 監控。**
 >
 > 這件事的荒謬之處在於：**這是一個通知服務，但它自己掛掉的時候沒有人會被通知。**
 > 唯一的發現途徑是有人剛好去跑私人 `admin.yml` 的 `status`，或是等使用者回報沒收到訊息。

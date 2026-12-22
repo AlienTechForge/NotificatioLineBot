@@ -19,6 +19,7 @@ import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import mockwebserver3.MockResponse;
 import mockwebserver3.MockWebServer;
 import mockwebserver3.RecordedRequest;
+import mockwebserver3.SocketEffect;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -91,10 +92,6 @@ class DeliveryDispatchIT extends PostgresIntegrationTest {
 
     @BeforeEach
     void setUp() {
-        deliveries.deleteAll();
-        notifications.deleteAll();
-        clientRepository.deleteAll();
-        lineUserRepository.deleteAll();
         drainStub();
         // 斷路器是整個 context 共用的單例。失敗路徑的測試會把它推到開路，
         // 之後的測試就完全不會發出 HTTP 請求 —— 症狀是後面的測試莫名其妙地
@@ -253,6 +250,55 @@ class DeliveryDispatchIT extends PostgresIntegrationTest {
 
         assertThat(secondKey).isEqualTo(firstKey);
         assertThat(deliveries.findAll().getFirst().getStatus()).isEqualTo(DeliveryStatus.SENT);
+    }
+
+    @Test
+    @DisplayName("重試時 LINE 回 409（先前已接受）：視為已送達，不再重試，留下當初的 request id")
+    void retryKeyAlreadyAcceptedCountsAsSent() throws Exception {
+        // 第一次：LINE 收下了請求，但回應沒回來
+        LINE.enqueue(new MockResponse.Builder().onResponseStart(new SocketEffect.CloseSocket()).build());
+        LINE.enqueue(new MockResponse.Builder()
+                .code(409)
+                .addHeader("x-line-request-id", "req-of-409")
+                .addHeader("x-line-accepted-request-id", "req-accepted")
+                .body("{\"message\":\"The retry key is already accepted\"}")
+                .build());
+        var accepted = submit(TargetType.OWNER, "x");
+
+        dispatcher.runOnce();
+        assertThat(deliveries.findAll().getFirst().getErrorCode()).isEqualTo("LINE_IO_ERROR");
+        String firstKey = nextRequest().getHeaders().get("X-Line-Retry-Key");
+
+        forceDue();
+        dispatcher.runOnce();
+        assertThat(nextRequest().getHeaders().get("X-Line-Retry-Key")).isEqualTo(firstKey);
+
+        var delivery = deliveries.findAll().getFirst();
+        assertThat(delivery.getStatus()).isEqualTo(DeliveryStatus.SENT);
+        assertThat(delivery.getAttemptCount()).isEqualTo(2);
+        assertThat(delivery.getLineRequestId()).isEqualTo("req-accepted");
+        assertThat(delivery.getErrorCode()).isNull();
+
+        var notification = notifications.findById(accepted.notificationId()).orElseThrow();
+        assertThat(notification.getStatus()).isEqualTo(NotificationStatus.SUCCEEDED);
+        assertThat(notification.getSuccessCount()).isEqualTo(1);
+        assertThat(notification.getFailureCount()).isZero();
+
+        forceDue();
+        assertThat(dispatcher.runOnce()).isZero();
+    }
+
+    @Test
+    @DisplayName("409 沒帶 x-line-accepted-request-id 也算已送達：LINE 對 409 只有這一個定義")
+    void conflictWithoutAcceptedIdStillCountsAsSent() {
+        LINE.enqueue(error(409, "{\"message\":\"The retry key is already accepted\"}"));
+        submit(TargetType.OWNER, "x");
+
+        dispatcher.runOnce();
+
+        var delivery = deliveries.findAll().getFirst();
+        assertThat(delivery.getStatus()).isEqualTo(DeliveryStatus.SENT);
+        assertThat(delivery.getLineRequestId()).isNull();
     }
 
     @Test

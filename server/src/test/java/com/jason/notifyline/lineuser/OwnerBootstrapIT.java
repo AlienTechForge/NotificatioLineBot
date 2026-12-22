@@ -1,7 +1,6 @@
 package com.jason.notifyline.lineuser;
 
 import com.jason.notifyline.support.PostgresIntegrationTest;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -34,11 +33,6 @@ class OwnerBootstrapIT extends PostgresIntegrationTest {
     private LineUserRepository lineUserRepository;
     @Autowired
     private Clock clock;
-
-    @BeforeEach
-    void setUp() {
-        lineUserRepository.deleteAll();
-    }
 
     @Test
     @DisplayName("使用者已存在：標記為 owner，不動其他欄位")

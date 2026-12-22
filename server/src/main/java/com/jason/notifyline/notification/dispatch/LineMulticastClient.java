@@ -7,6 +7,7 @@ import io.github.resilience4j.ratelimiter.RateLimiter;
 import io.github.resilience4j.ratelimiter.RequestNotPermitted;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
@@ -40,6 +41,7 @@ public class LineMulticastClient {
     private static final String MULTICAST_PATH = "/v2/bot/message/multicast";
     private static final String RETRY_KEY_HEADER = "X-Line-Retry-Key";
     private static final String REQUEST_ID_HEADER = "x-line-request-id";
+    private static final String ACCEPTED_REQUEST_ID_HEADER = "x-line-accepted-request-id";
 
     private final RestClient restClient;
     private final ObjectMapper objectMapper;
@@ -124,6 +126,17 @@ public class LineMulticastClient {
                     if (status.is2xxSuccessful()) {
                         return SendOutcome.sent(
                                 clientResponse.getHeaders().getFirst(REQUEST_ID_HEADER));
+                    }
+                    // LINE 對 409 的定義只有一個：同一把 retry key 的請求先前已被接受
+                    // （典型情境是上一次逾時，其實送到了）。這一批已送達，再重試只會一直 409，
+                    // 最後誤標 FAILED，呼叫端看到失敗就會換 key 重送而造成重複訊息。
+                    // 對帳要用的是「當初被接受那次」的 request id，不是這次 409 的。
+                    if (status.value() == HttpStatus.CONFLICT.value()) {
+                        String acceptedId =
+                                clientResponse.getHeaders().getFirst(ACCEPTED_REQUEST_ID_HEADER);
+                        log.info("LINE 回 409，先前的請求已被接受：retryKey={} acceptedRequestId={}",
+                                retryKey, acceptedId);
+                        return SendOutcome.sent(acceptedId);
                     }
                     return classifier.classify(status, readBody(clientResponse));
                 });

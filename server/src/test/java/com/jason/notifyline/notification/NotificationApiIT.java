@@ -3,8 +3,6 @@ package com.jason.notifyline.notification;
 import com.jason.notifyline.auth.CanonicalRequest;
 import com.jason.notifyline.auth.HmacAuthFilter;
 import com.jason.notifyline.auth.HmacSigner;
-import com.jason.notifyline.auth.RequestNonceRepository;
-import com.jason.notifyline.client.ClientRepository;
 import com.jason.notifyline.client.ClientService;
 import com.jason.notifyline.client.Scope;
 import com.jason.notifyline.lineuser.LineUser;
@@ -62,11 +60,7 @@ class NotificationApiIT extends PostgresIntegrationTest {
     @Autowired
     private ClientService clientService;
     @Autowired
-    private ClientRepository clientRepository;
-    @Autowired
     private LineUserRepository lineUserRepository;
-    @Autowired
-    private RequestNonceRepository nonceRepository;
     @Autowired
     private NotificationRepository notifications;
     @Autowired
@@ -78,12 +72,6 @@ class NotificationApiIT extends PostgresIntegrationTest {
 
     @BeforeEach
     void setUp() {
-        deliveries.deleteAll();
-        notifications.deleteAll();
-        nonceRepository.deleteAll();
-        clientRepository.deleteAll();
-        lineUserRepository.deleteAll();
-
         ownerUserId = activeUser("U%032d".formatted(1), true);
     }
 

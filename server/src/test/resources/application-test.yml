@@ -1,7 +1,8 @@
 # 自動化測試 profile。
 #
 # 資料庫由 Testcontainers 透過 @ServiceConnection 注入，這裡不設 datasource。
-# LINE 憑證一律是假值 —— 測試絕不呼叫真實 LINE API（見 08-測試計畫 §7）。
+# LINE 憑證一律是假值 —— 測試絕不呼叫真實 LINE API（見 08-測試計畫 §2）：
+# 兩個 LINE 位址都指向沒人聽的本機 port，需要回應的測試自己換成 MockWebServer。
 spring:
   jpa:
     hibernate:
@@ -22,6 +23,9 @@ spring:
 
 line:
   bot:
+    # LINE SDK（回覆、profile）用的位址，與下面 app.line.api-base-url（發送、額度）是兩個設定。
+    # SDK 預設是 https://api.line.me/，漏了這行測試就會真的打出去。
+    api-end-point: http://127.0.0.1:1/
     channel-token: test-channel-token
     channel-secret: test-channel-secret
     handler:
@@ -31,6 +35,16 @@ app:
   public-base-url: https://test.example.com
   owner-line-user-id: ""
   allowed-uri-hosts: example.com
+  line:
+    api-base-url: http://127.0.0.1:1
+  # 背景排程會與測試搶同一批資料。需要派送或監控行為的測試直接呼叫 runOnce()。
+  # 正式預設值由 SchedulerDefaultsTest 把關；剩下的排程清單由 TestIsolationIT 鎖住。
+  dispatch:
+    enabled: false
+  monitor:
+    enabled: false
+  profile-sync:
+    cron: "-"
   crypto:
     current-key-version: 1
     # 測試專用固定 key（32 bytes base64）。只能出現在測試設定。

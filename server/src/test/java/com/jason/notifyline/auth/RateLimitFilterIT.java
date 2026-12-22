@@ -1,11 +1,8 @@
 package com.jason.notifyline.auth;
 
-import com.jason.notifyline.client.ClientRepository;
 import com.jason.notifyline.client.ClientService;
 import com.jason.notifyline.client.Scope;
-import com.jason.notifyline.lineuser.LineUserRepository;
 import com.jason.notifyline.support.PostgresIntegrationTest;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -55,23 +52,10 @@ class RateLimitFilterIT extends PostgresIntegrationTest {
     @Autowired
     private ClientService clientService;
     @Autowired
-    private ClientRepository clientRepository;
-    @Autowired
-    private LineUserRepository lineUserRepository;
-    @Autowired
-    private RequestNonceRepository nonceRepository;
-    @Autowired
     private Clock clock;
 
     private String clientId;
     private String secret;
-
-    @BeforeEach
-    void setUp() {
-        nonceRepository.deleteAll();
-        clientRepository.deleteAll();
-        lineUserRepository.deleteAll();
-    }
 
     private void createClientWithLimit(Integer limitPerMinute) {
         ClientService.IssuedClient issued = clientService.create(
