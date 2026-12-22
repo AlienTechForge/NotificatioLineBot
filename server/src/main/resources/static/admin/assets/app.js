@@ -2,7 +2,9 @@
    NotifyLine Admin — SPA
    ==========================================================================
    Session cookie 認證（見 AdminSecurityConfig）。寫入請求附 CSRF token。
-   全部 DOM 寫入走 textContent，不用 innerHTML。
+   全部 DOM 寫入走 textContent，不用 innerHTML。唯一例外是 HTML 監控的「點選取值」：目標
+   網頁只交給 sandbox="allow-same-origin" 的 iframe 的 srcdoc 顯示，絕不可加 allow-scripts
+   （見 htmlPicker 與 ADR-0015）。
    ========================================================================== */
 
 (() => {
@@ -1785,6 +1787,8 @@
             return;
         }
         const body = monitorTestBody(form);
+        // 後端要求訊息模板必填；HTML 可以先測試、看到網頁再決定訊息怎麼寫
+        if (isHtmlFormat() && !body.messageTemplate.trim()) body.messageTemplate = '-';
 
         const btn = $('monTestBtn');
         btn.disabled = true; btn.textContent = '測試中…';
@@ -1850,11 +1854,13 @@
             + `：${result.failureDetail || ''}`);
     }
 
-    /** HTML 監控的測試結果。網頁內容不受信任，只用 textContent 顯示，不建樹也不提供「再抓一次比對」。 */
+    /** HTML 監控的測試結果。網頁內容不受信任，除了 htmlPicker 的隔離預覽框，只用 textContent 顯示。 */
     function renderHtmlTestResult(result, form) {
         const box = $('monTestResult');
+        const hasRules = form.extractRules.length > 0;
         box.replaceChildren(result.ok
-            ? el('div', 'notice notice--success', `抓取成功（HTTP ${result.httpStatus}）。`)
+            ? el('div', 'notice notice--success', `抓取成功（HTTP ${result.httpStatus}）。`
+                + (hasRules ? '' : '還沒有取值規則，在下面的預覽點選要監控的文字。'))
             : testFailureNotice(result));
 
         const computed = Object.entries(result.computedValues || {});
@@ -1874,22 +1880,364 @@
             }
         }
 
+        if (result.body) box.append(htmlPicker(result, form));
+
         if (result.ok) {
-            templateCaveatNotices(form.messageTemplate, 'EXTRACTED').forEach((msg) => {
-                box.append(el('div', 'notice notice--warning', msg));
-            });
+            if (hasRules) {
+                templateCaveatNotices(form.messageTemplate, 'EXTRACTED').forEach((msg) => {
+                    box.append(el('div', 'notice notice--warning', msg));
+                });
+            }
+            let message = result.renderedMessage || '（空）';
+            if (!hasRules) message = '加入取值規則後才有訊息可以預覽';
+            if (!form.messageTemplate.trim()) message = '尚未填寫訊息模板';
             box.append(el('p', 'fieldset-label', '渲染後的訊息'));
-            box.append(el('pre', 'test-message', result.renderedMessage || '（空）'));
+            box.append(el('pre', 'test-message', message));
         }
 
         if (result.body) {
             box.append(el('p', 'fieldset-label', '抓到的網頁原始碼（純文字）'));
-            if (result.bodyTruncated) {
-                box.append(el('div', 'notice notice--warning',
-                    `內容已被截斷：原始 ${result.bodyOriginalLength} bytes，只顯示前 256 KB。取值仍使用完整內容。`));
-            }
             box.append(el('pre', 'test-message test-message--source', result.body));
         }
+    }
+
+    // ---- 點選取值：把抓到的網頁畫在隔離預覽框，點元素產生 CSS 選擇器（ADR-0015） ----
+    //
+    // 網頁是不受信任的第三方內容，而預覽框與後台同源（這樣後台才讀得到使用者點了哪裡）。
+    // 三層防護缺一不可：
+    //   1. sandbox 只給 allow-same-origin。絕不可加 allow-scripts：同源又能執行腳本，等於把
+    //      後台的登入身分交給那個網頁。
+    //   2. 預覽文件自己的 CSP，只放行樣式、圖片、字型。
+    //   3. cleanPreview() 移除腳本、內嵌框、自動轉址與事件屬性。
+
+    const PREVIEW_CSP = "default-src 'none'; style-src * 'unsafe-inline'; img-src * data:; font-src * data:; form-action 'none'";
+    const PREVIEW_REMOVED_TAGS = 'script, noscript, iframe, frame, frameset, object, embed, base, '
+        + 'meta[http-equiv], meta[name="referrer" i]';
+    const PREVIEW_URL_ATTRIBUTES = new Set(
+        ['src', 'href', 'xlink:href', 'action', 'formaction', 'poster', 'background', 'data']);
+    /** 預覽裡每個元素的編號，用來對回未清理的原始文件。 */
+    const PICK_ID = 'data-nl-pick';
+    const PREVIEW_STYLE = `[${PICK_ID}][data-nl-hover]{outline:3px solid #2563eb!important;outline-offset:-1px!important;cursor:pointer!important}`
+        + `[${PICK_ID}][data-nl-selected]{outline:3px solid #ea580c!important;outline-offset:-1px!important}`;
+    const PICK_ATTRIBUTE_NAME = /^[A-Za-z_:][A-Za-z0-9_.:-]{0,63}$/;
+    const MAX_SELECTOR_LENGTH = 500;
+
+    /** 加入規則後會自動重測、重畫預覽，用這個值捲回剛才的位置。 */
+    let previewScrollTop = 0;
+
+    /**
+     * 網頁裡 <input name="attributes"> 這類命名會蓋掉所屬 form（或 document）的同名屬性與方法，
+     * 清理就會漏掉它。碰目標網頁的節點時一律呼叫原型上的版本，並從 <html> 元素往下找。
+     */
+    const dom = Object.fromEntries([
+        [Document, 'documentElement'], [Node, 'parentElement'], [Node, 'cloneNode'],
+        [Element, 'localName'], [Element, 'children'], [Element, 'closest'], [Element, 'attributes'],
+        [Element, 'getAttribute'], [Element, 'setAttribute'], [Element, 'removeAttribute'],
+        [Element, 'removeAttributeNode'], [Element, 'querySelectorAll'],
+    ].map(([type, name]) => {
+        const { value, get } = Object.getOwnPropertyDescriptor(type.prototype, name);
+        return [name, (node, ...args) => (value || get).apply(node, args)];
+    }));
+
+    /** 解析成獨立文件（不執行腳本、不載入資源），回傳它的 <html> 元素。 */
+    const parseHtml = (html) => dom.documentElement(new DOMParser().parseFromString(html, 'text/html'));
+    const bodyOf = (root) => root.querySelector(':scope > body');
+
+    /** 監控網址去掉查詢字串與片段，當成預覽裡相對路徑的基準。 */
+    function previewBaseUrl(monitorUrl) {
+        if (!monitorUrl.includes('{{')) {
+            try {
+                const url = new URL(monitorUrl);
+                url.search = '';
+                url.hash = '';
+                return url.href;
+            } catch (e) { /* 不是完整網址，用下面的無效網域 */ }
+        }
+        return 'https://invalid.invalid/';
+    }
+
+    /** 預覽與後台同源，指向後台的圖片會帶著登入 cookie 發出請求。只比主機，http／https 都算。 */
+    function pointsToAdmin(url, baseUrl) {
+        try {
+            return new URL(url, baseUrl).host === location.host;
+        } catch (e) { return false; }
+    }
+
+    function isUnsafePreviewAttribute(name, value, baseUrl) {
+        if (name.startsWith('on') || name === 'srcdoc' || name === 'referrerpolicy') return true;
+        if (name === 'srcset' || name === 'imagesrcset') {
+            return value.split(/[\s,]+/).some((part) => pointsToAdmin(part, baseUrl));
+        }
+        if (!PREVIEW_URL_ATTRIBUTES.has(name)) return false;
+        // 瀏覽器解析網址時會忽略夾在裡面的空白與控制字元，比對前先拿掉
+        return /^javascript:/i.test(value.replace(/[\u0000-\u0020]/g, '')) || pointsToAdmin(value, baseUrl);
+    }
+
+    /**
+     * 相對網址改成完整網址。只靠 <base> 不夠：Firefox 會搶先載入資源，那時用的是後台的網址，
+     * 等於對後台發出請求。
+     */
+    function absolutizePreviewUrls(root, baseUrl) {
+        const absolute = (url) => {
+            try { return new URL(url, baseUrl).href; } catch (e) { return url; }
+        };
+        root.querySelectorAll('*').forEach((n) => {
+            Array.from(dom.attributes(n)).forEach((attr) => {
+                if (attr.name === 'srcset') {
+                    // 每個候選是「網址 + 選填的 2x／480w」，網址本身可能含逗號
+                    attr.value = Array.from(
+                        attr.value.matchAll(/([^\s,]\S*?)(\s+[\d.]+[wxh]\s*(?:,|$)|,(?=\s|$)|\s*$)/g),
+                        ([, url, rest]) => absolute(url) + rest).join(' ');
+                } else if (PREVIEW_URL_ATTRIBUTES.has(attr.name) && !attr.value.startsWith('#')) {
+                    attr.value = absolute(attr.value);
+                }
+            });
+            // 頁內樣式的 @import 同樣會被搶先載入；一般的 url() 不會
+            if (dom.localName(n) === 'style') {
+                n.textContent = n.textContent.replace(/(@import\s*(?:url\(\s*)?["']?)([^"')\s;]+)/gi,
+                    (match, before, url) => before + absolute(url));
+            }
+            if (n instanceof HTMLTemplateElement) absolutizePreviewUrls(n.content, baseUrl);
+        });
+    }
+
+    /** 清理預覽文件，回傳這次有沒有改到東西。 */
+    function cleanPreview(root, baseUrl) {
+        let changed = false;
+        root.querySelectorAll(PREVIEW_REMOVED_TAGS).forEach((n) => { n.remove(); changed = true; });
+        root.querySelectorAll('link').forEach((n) => {
+            const rel = (n.getAttribute('rel') || '').toLowerCase();
+            if (rel === 'stylesheet') return;
+            // 「stylesheet preload」這類寫法只留樣式的部分
+            const kinds = rel.split(/\s+/);
+            if (kinds.includes('stylesheet') && !kinds.includes('alternate')) n.setAttribute('rel', 'stylesheet');
+            else n.remove();
+            changed = true;
+        });
+        [root, ...root.querySelectorAll('*')].forEach((n) => {
+            if (!(n instanceof Element)) return; // template 內容的根節點沒有屬性
+            Array.from(dom.attributes(n)).forEach((attr) => {
+                if (!isUnsafePreviewAttribute(attr.name.toLowerCase(), attr.value, baseUrl)) return;
+                dom.removeAttributeNode(n, attr);
+                changed = true;
+            });
+            // template 的內容是另一棵樹，上面的查詢進不去
+            if (n instanceof HTMLTemplateElement && cleanPreview(n.content, baseUrl)) changed = true;
+        });
+        return changed;
+    }
+
+    /**
+     * 組出預覽框的 srcdoc。畸形標記可能在「轉成字串再解析」時長出新的元素，所以清理後要
+     * 重新解析，直到再也清不到東西為止；一直清不乾淨就回 null，不顯示預覽。
+     */
+    function buildPreviewHtml(source, monitorUrl) {
+        const baseUrl = previewBaseUrl(monitorUrl);
+        let page = source.cloneNode(true);
+        [page, ...page.querySelectorAll('*')].forEach((n, i) => dom.setAttribute(n, PICK_ID, i));
+        cleanPreview(page, baseUrl);
+        for (let round = 0; ; round += 1) {
+            page = parseHtml(page.outerHTML);
+            if (!cleanPreview(page, baseUrl)) break;
+            if (round === 5) return null;
+        }
+        absolutizePreviewUrls(page, baseUrl);
+
+        const add = (tag, attributes, text) => {
+            const n = el(tag, null, text);
+            Object.entries(attributes).forEach(([k, v]) => n.setAttribute(k, v));
+            return n;
+        };
+        const head = page.querySelector(':scope > head');
+        head.prepend(
+            add('meta', { 'http-equiv': 'Content-Security-Policy', content: PREVIEW_CSP }),
+            add('meta', { name: 'referrer', content: 'no-referrer' }),
+            add('base', { href: baseUrl }));
+        head.append(add('style', {}, PREVIEW_STYLE));
+        return '<!doctype html>' + page.outerHTML;
+    }
+
+    // 選擇器一律以未清理的原始文件判斷是否唯一，跟伺服器看到的是同一份。含特殊字元的 id／class
+    // 需要跳脫，瀏覽器與 jsoup 的解讀可能不同，當作沒有。
+    const isPlainName = (name) => /^[A-Za-z_][A-Za-z0-9_-]*$/.test(name);
+    const plainClasses = (node) => (dom.getAttribute(node, 'class') || '').split(/\s+/).filter(isPlainName);
+
+    function selectsOnly(root, selector, node) {
+        try {
+            const found = root.querySelectorAll(selector);
+            return found.length === 1 && found[0] === node;
+        } catch (e) { return false; }
+    }
+
+    /** 單靠 id 或一個 class 就能唯一指到這個元素時的選擇器，否則 null。 */
+    function shortSelector(root, node) {
+        const candidates = plainClasses(node).map((c) => '.' + c);
+        const id = dom.getAttribute(node, 'id') || '';
+        if (isPlainName(id)) candidates.unshift('#' + id);
+        return candidates.find((s) => selectsOnly(root, s, node)) || null;
+    }
+
+    /** 產生唯一指到 node 的選擇器：id → class → 標籤加全部 class → 從最近的錨點往下的路徑。做不到回 null。 */
+    function buildSelector(root, node) {
+        let selector = shortSelector(root, node);
+        const classes = plainClasses(node);
+        if (!selector && classes.length) {
+            const combined = [dom.localName(node), ...classes].join('.');
+            if (selectsOnly(root, combined, node)) selector = combined;
+        }
+        if (!selector) selector = pathSelector(root, node);
+        return selector && selector.length <= MAX_SELECTOR_LENGTH && selectsOnly(root, selector, node) ? selector : null;
+    }
+
+    function pathSelector(root, node) {
+        const steps = [];
+        for (let n = node, parent; (parent = dom.parentElement(n)); n = parent) {
+            const tag = dom.localName(n);
+            const twins = Array.from(dom.children(parent)).filter((c) => dom.localName(c) === tag);
+            steps.unshift(tag.toLowerCase() + (twins.length > 1 ? `:nth-of-type(${twins.indexOf(n) + 1})` : ''));
+            const anchor = shortSelector(root, parent) || (parent === bodyOf(root) ? 'body' : null);
+            if (anchor) return [anchor, ...steps].join(' > ');
+        }
+        return null;
+    }
+
+    /** 面板上顯示的文字，只供辨認；實際取到的值以伺服器重新測試的結果為準。 */
+    function pickedText(node, attribute) {
+        if (attribute) return dom.getAttribute(node, attribute).trim();
+        const copy = dom.cloneNode(node, true);
+        dom.querySelectorAll(copy, 'script, style').forEach((n) => n.remove());
+        // 放進一般的 div 再讀，copy 可能是被蓋掉 textContent 的 form
+        const box = parseHtml('<div></div>').querySelector('div');
+        box.append(copy);
+        return box.textContent.replace(/\s+/g, ' ').trim();
+    }
+
+    /** 「點選取值」區塊：隔離預覽框＋選取面板。 */
+    function htmlPicker(result, form) {
+        const box = el('div', 'picker');
+        box.append(el('p', 'fieldset-label', '點選取值'));
+        box.append(el('p', 'hint', '預覽不執行 JavaScript。這裡看不到的內容，監控也抓不到。'));
+
+        const source = parseHtml(result.body);
+        const sourceBody = bodyOf(source);
+        const originals = [source, ...source.querySelectorAll('*')];
+        const html = buildPreviewHtml(source, form.url);
+        if (html === null) {
+            box.append(el('div', 'notice notice--warning', '這個網頁的內容無法安全預覽，請手動填寫選擇器。'));
+            return box;
+        }
+
+        const frame = document.createElement('iframe');
+        frame.className = 'picker__frame';
+        frame.title = '網頁預覽';
+        frame.setAttribute('sandbox', 'allow-same-origin');
+        frame.srcdoc = html;
+        const panel = el('div', 'picker__panel');
+        panel.setAttribute('aria-live', 'polite');
+        panel.append(el('p', 'hint', '在預覽裡點一下要監控的文字。'));
+        box.append(frame, panel);
+
+        const mark = (name, node) => {
+            const view = dom.documentElement(frame.contentDocument);
+            view.querySelectorAll(`[${name}]`).forEach((n) => dom.removeAttribute(n, name));
+            const shown = node && view.querySelector(`[${PICK_ID}="${originals.indexOf(node)}"]`);
+            if (shown) dom.setAttribute(shown, name, '');
+        };
+        /** 事件發生在哪個原始元素上；body 以外的空白處不算。 */
+        const pickedFrom = (event) => {
+            const shown = dom.closest(event.target, `[${PICK_ID}]`);
+            const node = shown && originals[dom.getAttribute(shown, PICK_ID)];
+            return node && node !== sourceBody && sourceBody.contains(node) ? node : null;
+        };
+        const select = (node) => {
+            mark('data-nl-selected', node);
+            const parent = dom.parentElement(node);
+            renderPickPanel(panel, {
+                node,
+                selector: buildSelector(source, node),
+                parent: parent === sourceBody ? null : parent,
+                select,
+                add: (selector, attribute) => {
+                    previewScrollTop = frame.contentWindow.scrollY;
+                    addPickedRule(selector, attribute);
+                },
+            });
+        };
+
+        const listen = (view) => {
+            // 預覽只用來點選：連結、送出、下拉選單一律不動作
+            ['mousedown', 'click', 'auxclick', 'submit', 'dragstart'].forEach((type) => {
+                view.addEventListener(type, (e) => e.preventDefault(), true);
+            });
+            view.addEventListener('mouseover', (e) => mark('data-nl-hover', pickedFrom(e)));
+            view.addEventListener('mouseout', () => mark('data-nl-hover', null));
+            const pick = (e) => { const node = pickedFrom(e); if (node) select(node); };
+            view.addEventListener('click', pick, true);
+            // 停用的按鈕與輸入框不會觸發 click
+            view.addEventListener('pointerup', (e) => { if (dom.closest(e.target, ':disabled')) pick(e); }, true);
+        };
+        // 不等 load：那要等所有圖片載完，目標網站慢的時候會點了沒反應
+        const waiting = setInterval(() => {
+            const view = frame.contentWindow;
+            if (view && view.location.href === 'about:srcdoc') listen(view);
+            else if (frame.isConnected) return;
+            clearInterval(waiting);
+        }, 50);
+        const scrollTop = previewScrollTop;
+        previewScrollTop = 0;
+        frame.addEventListener('load', () => { if (scrollTop) frame.contentWindow.scrollTo(0, scrollTop); });
+        return box;
+    }
+
+    function renderPickPanel(panel, { node, selector, parent, select, add }) {
+        const list = el('dl', 'picker__facts');
+        const fact = (label, value, cls) => {
+            const dd = el('dd', cls, value);
+            list.append(el('dt', null, label), dd);
+            return dd;
+        };
+        if (selector) fact('選擇器', selector, 'cell-mono');
+        const attributeSelect = document.createElement('select');
+        attributeSelect.append(new Option('文字', ''));
+        Array.from(dom.attributes(node)).map((a) => a.name).filter((n) => PICK_ATTRIBUTE_NAME.test(n))
+            .forEach((n) => attributeSelect.append(new Option(n, n)));
+        fact('取值', '').append(attributeSelect);
+        const valueLabel = el('dt', null, '文字');
+        const valueCell = el('dd', 'picker__value');
+        list.append(valueLabel, valueCell);
+        const showValue = () => {
+            valueLabel.textContent = attributeSelect.value || '文字';
+            valueCell.textContent = pickedText(node, attributeSelect.value) || '（空字串）';
+        };
+        attributeSelect.addEventListener('change', showValue);
+        showValue();
+        if (selector) fact('符合', '1 個');
+
+        const parentBtn = el('button', 'btn btn--sm', '選上一層');
+        parentBtn.type = 'button';
+        parentBtn.disabled = !parent;
+        parentBtn.addEventListener('click', () => select(parent));
+        const addBtn = el('button', 'btn btn--sm btn--primary', '加入規則');
+        addBtn.type = 'button';
+        addBtn.disabled = !selector;
+        addBtn.addEventListener('click', () => add(selector, attributeSelect.value));
+        const actions = el('div', 'picker__actions');
+        actions.append(parentBtn, addBtn);
+
+        panel.replaceChildren(list, actions);
+        if (!selector) panel.prepend(el('div', 'notice notice--warning', '無法自動產生選擇器，請手動填寫'));
+    }
+
+    /** 把點選的結果填進規則列，並立刻重新測試，由伺服器確認實際取到的值。 */
+    function addPickedRule(selector, attribute) {
+        const used = new Set(ruleNames());
+        let name = 'value';
+        for (let i = 2; used.has(name); i += 1) name = `value_${i}`;
+
+        const rows = $('monRulesRows').querySelectorAll('.rule-row');
+        if (rows.length === 1 && !collectHtmlRuleRows().length) rows[0].remove();
+        addRuleRow(name, '', selector, attribute);
+        testMonitorNow();
     }
 
     function htmlRuleTable(result, counts) {
