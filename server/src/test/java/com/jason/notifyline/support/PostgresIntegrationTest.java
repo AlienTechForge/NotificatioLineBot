@@ -58,7 +58,9 @@ public abstract class PostgresIntegrationTest {
      * <p>同一個 {@code TRUNCATE} 列出全部資料表，表與表之間的外鍵由 PostgreSQL
      * 一起處理，不需要 {@code CASCADE}，也不需要手動維護刪除順序；之後新增的資料表
      * 會自動納入。父類別的 {@code @BeforeEach} 先於子類別執行，所以子類別的
-     * 準備步驟看到的一定是空資料庫。
+     * 準備步驟看到的一定是空資料庫，子類別不需要也不應該再自己清表。
+     *
+     * <p>{@code RESTART IDENTITY} 讓序號也歸零，每個測試拿到的 id 與前面跑過幾個測試無關。
      */
     @BeforeEach
     final void truncateApplicationTables() {
@@ -69,7 +71,7 @@ public abstract class PostgresIntegrationTest {
                   AND tablename <> 'flyway_schema_history'
                 """, String.class);
         if (tables != null) {
-            integrationTestJdbc.execute("TRUNCATE TABLE " + tables);
+            integrationTestJdbc.execute("TRUNCATE TABLE " + tables + " RESTART IDENTITY");
         }
     }
 }

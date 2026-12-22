@@ -7,7 +7,6 @@ import com.jason.notifyline.monitor.login.CognitoEndpoint;
 import com.jason.notifyline.monitor.login.MonitorLoginRepository;
 import com.jason.notifyline.monitor.login.SrpChallenge;
 import com.jason.notifyline.support.PostgresIntegrationTest;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -124,12 +123,6 @@ class AdminLoginTestEndpointIT extends PostgresIntegrationTest {
         initiateFailure = null;
         verifierFailure = null;
         tokens = null;
-        logins.deleteAll();
-    }
-
-    @AfterEach
-    void tearDown() {
-        logins.deleteAll();
     }
 
     private static RequestPostProcessor admin() {

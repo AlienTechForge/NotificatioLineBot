@@ -4,8 +4,6 @@ import com.jason.notifyline.support.PostgresIntegrationTest;
 import com.jason.notifyline.auth.SecretCipher;
 import com.jason.notifyline.monitor.login.MonitorLogin;
 import com.jason.notifyline.monitor.login.MonitorLoginRepository;
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -65,16 +63,6 @@ class AdminLoginIT extends PostgresIntegrationTest {
     private SecretCipher secretCipher;
     @Autowired
     private ObjectMapper objectMapper;
-
-    @BeforeEach
-    void setUp() {
-        logins.deleteAll();
-    }
-
-    @AfterEach
-    void tearDown() {
-        logins.deleteAll();
-    }
 
     private static RequestPostProcessor admin() {
         return user(ADMIN_USER).roles("ADMIN");

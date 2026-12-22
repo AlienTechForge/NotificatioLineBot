@@ -17,10 +17,8 @@ import com.jason.notifyline.monitor.domain.SeenItemId;
 import com.jason.notifyline.monitor.domain.SeenItemRepository;
 import com.jason.notifyline.monitor.parse.ChangeResult;
 import com.jason.notifyline.monitor.secret.MonitorSecretService;
-import com.jason.notifyline.notification.domain.NotificationDeliveryRepository;
 import com.jason.notifyline.notification.domain.NotificationRepository;
 import com.jason.notifyline.support.PostgresIntegrationTest;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -83,8 +81,6 @@ class ApiMonitorStoreIT extends PostgresIntegrationTest {
     @Autowired
     private NotificationRepository notifications;
     @Autowired
-    private NotificationDeliveryRepository deliveries;
-    @Autowired
     private MonitorProperties properties;
     @Autowired
     private Clock clock;
@@ -95,8 +91,6 @@ class ApiMonitorStoreIT extends PostgresIntegrationTest {
 
     @BeforeEach
     void setUp() {
-        cleanUp();
-
         LineUser owner = new LineUser("U%032d".formatted(1), clock.instant());
         owner.setOwner(true, clock.instant());
         lineUserRepository.save(owner);
@@ -110,29 +104,6 @@ class ApiMonitorStoreIT extends PostgresIntegrationTest {
         client.setDefaultTarget(TargetType.OWNER, null, clock.instant());
         clientRepository.save(client);
         clientId = client.getId();
-    }
-
-    /**
-     * 也在測試結束後清一次，不只是開始前——{@code PostgresIntegrationTest} 是整個
-     * JVM 共用同一個 Postgres 容器，這個類別最後一個測試留下的 client 若還被
-     * {@code notification} 參照，會讓下一個測試類別（例如既有的
-     * {@code ApiMonitorRepositoryIT}，它自己的 {@code clientRepository.deleteAll()}
-     * 沒有先清 notification）在它自己的 {@code @BeforeEach} 就直接炸掉，而且看起來
-     * 完全與這裡的改動無關，非常難查。
-     */
-    @AfterEach
-    void tearDown() {
-        cleanUp();
-    }
-
-    private void cleanUp() {
-        seenItems.deleteAll();
-        runs.deleteAll();
-        monitors.deleteAll();
-        deliveries.deleteAll();
-        notifications.deleteAll();
-        clientRepository.deleteAll();
-        lineUserRepository.deleteAll();
     }
 
     // ---------------------------------------------------------------- helpers

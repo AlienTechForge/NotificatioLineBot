@@ -19,7 +19,6 @@ import com.jason.notifyline.monitor.fetch.DnsResolver;
 import com.jason.notifyline.monitor.fetch.OutboundUrlGuard;
 import com.jason.notifyline.monitor.secret.MonitorSecretService;
 import com.jason.notifyline.notification.domain.Notification;
-import com.jason.notifyline.notification.domain.NotificationDeliveryRepository;
 import com.jason.notifyline.notification.domain.NotificationRepository;
 import com.jason.notifyline.support.PostgresIntegrationTest;
 import mockwebserver3.MockResponse;
@@ -116,8 +115,6 @@ class ApiMonitorRunnerIT extends PostgresIntegrationTest {
     @Autowired
     private NotificationRepository notifications;
     @Autowired
-    private NotificationDeliveryRepository deliveries;
-    @Autowired
     private ClientRepository clientRepository;
     @Autowired
     private ClientService clientService;
@@ -136,8 +133,6 @@ class ApiMonitorRunnerIT extends PostgresIntegrationTest {
 
     @BeforeEach
     void setUp() {
-        cleanUp();
-
         LineUser owner = new LineUser("U%032d".formatted(1), clock.instant());
         owner.setOwner(true, clock.instant());
         lineUserRepository.save(owner);
@@ -149,25 +144,6 @@ class ApiMonitorRunnerIT extends PostgresIntegrationTest {
         client.setDefaultTarget(TargetType.OWNER, null, clock.instant());
         clientRepository.save(client);
         clientId = client.getId();
-    }
-
-    /**
-     * 也在測試結束後清一次——理由同 {@code ApiMonitorStoreIT}：{@code PostgresIntegrationTest}
-     * 整個 JVM 共用同一個容器，這裡留下的 client/notification 若不清乾淨，會讓下一個
-     * 測試類別自己的 {@code clientRepository.deleteAll()} 因為 FK 約束失敗。
-     */
-    @AfterEach
-    void tearDown() {
-        cleanUp();
-    }
-
-    private void cleanUp() {
-        runs.deleteAll();
-        monitors.deleteAll();
-        deliveries.deleteAll();
-        notifications.deleteAll();
-        clientRepository.deleteAll();
-        lineUserRepository.deleteAll();
     }
 
     private static MockResponse jsonResponse(String body) {

@@ -73,12 +73,6 @@ class AdminConsoleIT extends PostgresIntegrationTest {
 
     @BeforeEach
     void setUp() {
-        // notification 有 FK 指向 client，先清才能刪 client
-        deliveries.deleteAll();
-        notifications.deleteAll();
-        clientRepository.deleteAll();
-        lineUserRepository.deleteAll();
-
         ownerId = lineUser("U%032d".formatted(1), true);
         memberId = lineUser("U%032d".formatted(2), false);
 

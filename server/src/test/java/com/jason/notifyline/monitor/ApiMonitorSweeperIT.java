@@ -11,10 +11,7 @@ import com.jason.notifyline.monitor.domain.RunOutcome;
 import com.jason.notifyline.monitor.domain.SeenItem;
 import com.jason.notifyline.monitor.domain.SeenItemId;
 import com.jason.notifyline.monitor.domain.SeenItemRepository;
-import com.jason.notifyline.notification.domain.NotificationDeliveryRepository;
-import com.jason.notifyline.notification.domain.NotificationRepository;
 import com.jason.notifyline.support.PostgresIntegrationTest;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -43,10 +40,6 @@ class ApiMonitorSweeperIT extends PostgresIntegrationTest {
     @Autowired
     private ClientRepository clientRepository;
     @Autowired
-    private NotificationRepository notifications;
-    @Autowired
-    private NotificationDeliveryRepository deliveries;
-    @Autowired
     private MonitorProperties properties;
     @Autowired
     private Clock clock;
@@ -55,8 +48,6 @@ class ApiMonitorSweeperIT extends PostgresIntegrationTest {
 
     @BeforeEach
     void setUp() {
-        cleanUp();
-
         Client client = clientRepository.save(new Client(
                 "cli_sweeper_test", "sweeper test",
                 new byte[]{1, 2, 3}, new byte[]{4, 5, 6}, 1,
@@ -68,21 +59,6 @@ class ApiMonitorSweeperIT extends PostgresIntegrationTest {
                 60, true, CompareMode.WHOLE_BODY, "[]", null, null,
                 "{{value.x}}", true, 0, null, clock.instant());
         monitorId = monitors.save(monitor).getId();
-    }
-
-    /** 理由同 {@code ApiMonitorStoreIT}：整個 JVM 共用同一個 Postgres 容器，不能留垃圾給下一個測試類別。 */
-    @AfterEach
-    void tearDown() {
-        cleanUp();
-    }
-
-    private void cleanUp() {
-        seenItems.deleteAll();
-        runs.deleteAll();
-        monitors.deleteAll();
-        deliveries.deleteAll();
-        notifications.deleteAll();
-        clientRepository.deleteAll();
     }
 
     private ApiMonitorRun runAt(Instant startedAt) {

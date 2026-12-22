@@ -2,7 +2,6 @@ package com.jason.notifyline.client;
 
 import com.jason.notifyline.lineuser.LineUserRepository;
 import com.jason.notifyline.support.PostgresIntegrationTest;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -29,12 +28,6 @@ class ClientBootstrapRunnerIT extends PostgresIntegrationTest {
     private ClientRepository clientRepository;
     @Autowired
     private LineUserRepository lineUserRepository;
-
-    @BeforeEach
-    void setUp() {
-        clientRepository.deleteAll();
-        lineUserRepository.deleteAll();
-    }
 
     private void run(String... args) {
         runner.run(new DefaultApplicationArguments(args));

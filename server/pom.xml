@@ -247,7 +247,7 @@
                         <goals><goal>report</goal></goals>
                     </execution>
                     <!--
-                      覆蓋率門檻。見 Docs/plan/08-測試計畫.md §6。
+                      覆蓋率門檻。見 Docs/plan/08-測試計畫.md §4。
                       excludes 只掛在 check 上，report 仍完整顯示所有類別。
                     -->
                     <execution>

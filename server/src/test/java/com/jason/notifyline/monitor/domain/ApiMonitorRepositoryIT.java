@@ -57,11 +57,6 @@ class ApiMonitorRepositoryIT extends PostgresIntegrationTest {
 
     @BeforeEach
     void setUp() {
-        seenItemRepository.deleteAll();
-        runRepository.deleteAll();
-        monitorRepository.deleteAll();
-        clientRepository.deleteAll();
-
         Client client = clientRepository.save(new Client(
                 "cli_monitor_test", "monitor test",
                 new byte[]{1, 2, 3}, new byte[]{4, 5, 6}, 1,

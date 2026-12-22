@@ -37,8 +37,6 @@ class ClientServiceIT extends PostgresIntegrationTest {
 
     @BeforeEach
     void setUp() {
-        clientRepository.deleteAll();
-        lineUserRepository.deleteAll();
         lineUserRepository.save(new LineUser(USER_A, clock.instant()));
         lineUserRepository.save(new LineUser(USER_B, clock.instant()));
     }
