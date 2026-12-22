@@ -494,6 +494,7 @@ public class AdminService {
         Client client = requireActiveClient(request.clientId());
         int intervalSeconds = requireValidInterval(request.intervalSeconds());
         validateExtractRules(request.responseFormat(), request.compareMode(), request.extractRules());
+        requireHtmlRules(request.responseFormat(), request.extractRules());
         validateItemPointers(request.compareMode(), request.itemPointer(), request.itemKeyPointer());
 
         // 建立當下沒有「既有 secret」，已知名稱就是這次請求裡的非空白項目——見
@@ -555,6 +556,7 @@ public class AdminService {
         Client client = requireActiveClient(request.clientId());
         int intervalSeconds = requireValidInterval(request.intervalSeconds());
         validateExtractRules(request.responseFormat(), request.compareMode(), request.extractRules());
+        requireHtmlRules(request.responseFormat(), request.extractRules());
         validateItemPointers(request.compareMode(), request.itemPointer(), request.itemKeyPointer());
 
         // 已知的 secret 名稱 = 這個監控既有的 ∪ 這次請求裡非空白覆寫／新增的——見
@@ -994,14 +996,9 @@ public class AdminService {
      * {@code selector}（可再加 {@code attribute}），兩者不可混用。
      */
     private void validateExtractRules(ResponseFormat format, CompareMode compareMode, List<ExtractRule> rules) {
-        if (format == ResponseFormat.HTML) {
-            if (compareMode != CompareMode.EXTRACTED) {
-                throw new ApiException(ErrorCode.VALIDATION_ERROR,
-                        "HTML 監控只支援「只比對指定欄位」（compareMode = EXTRACTED）");
-            }
-            if (rules == null || rules.isEmpty()) {
-                throw new ApiException(ErrorCode.VALIDATION_ERROR, "HTML 監控至少要有一條抽取規則");
-            }
+        if (format == ResponseFormat.HTML && compareMode != CompareMode.EXTRACTED) {
+            throw new ApiException(ErrorCode.VALIDATION_ERROR,
+                    "HTML 監控只支援「只比對指定欄位」（compareMode = EXTRACTED）");
         }
         if (rules == null) {
             return;
@@ -1020,6 +1017,13 @@ public class AdminService {
                             "JSON 監控的抽取規則不可帶 selector 或 attribute：" + rule.name());
                 }
             }
+        }
+    }
+
+    /** 只用在建立與更新。試跑允許零條規則：要先看到網頁，才選得出要取哪個位置。 */
+    private static void requireHtmlRules(ResponseFormat format, List<ExtractRule> rules) {
+        if (format == ResponseFormat.HTML && (rules == null || rules.isEmpty())) {
+            throw new ApiException(ErrorCode.VALIDATION_ERROR, "HTML 監控至少要有一條抽取規則");
         }
     }
 

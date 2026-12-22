@@ -17,6 +17,8 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -129,9 +131,13 @@ class AdminMonitorHtmlTestEndpointIT extends PostgresIntegrationTest {
     }
 
     private JsonNode dryRun(ResponseFormat format, String template, ExtractRule... rules) throws Exception {
+        return dryRun(format, template, List.of(rules));
+    }
+
+    private JsonNode dryRun(ResponseFormat format, String template, List<ExtractRule> rules) throws Exception {
         AdminDto.MonitorTestRequest request = new AdminDto.MonitorTestRequest(
                 "訂單監控", TARGET.url("/order").toString(), "GET", null, null, null, CompareMode.EXTRACTED,
-                List.of(rules), null, null, List.of(), template, monitorId, null, format);
+                rules, null, null, List.of(), template, monitorId, null, format);
         String response = mockMvc.perform(post("/admin/api/monitors/test")
                         .with(user("admin").roles("ADMIN")).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
@@ -179,18 +185,63 @@ class AdminMonitorHtmlTestEndpointIT extends PostgresIntegrationTest {
     }
 
     @Test
-    @DisplayName("超過 256 KB：回傳的原始碼截斷，但取值用的是完整頁面")
-    void success_largePage() throws Exception {
-        String page = "<!--" + "a".repeat(MAX_TEST_BODY_BYTES) + "--><p id=\"s\">待發貨</p>";
-        enqueue("text/html", page);
+    @DisplayName("600 KB 的頁面：原始碼完整回傳，不論有沒有選到東西")
+    void largePage_notTruncated() throws Exception {
+        String page = "<!--" + "a".repeat(600 * 1024) + "--><p id=\"s\">待發貨</p>";
 
-        JsonNode data = dryRun(ResponseFormat.HTML, "{{value.status}}", rule("status", "#s", null));
+        for (String selector : List.of("#s", "#none")) {
+            enqueue("text/html", page);
+            JsonNode data = dryRun(ResponseFormat.HTML, "{{value.status}}", rule("status", selector, null));
+
+            assertThat(data.get("ok").asBoolean()).isEqualTo(selector.equals("#s"));
+            assertThat(data.get("bodyTruncated").asBoolean()).isFalse();
+            assertThat(data.get("body").asString()).isEqualTo(page);
+            assertThat(data.get("bodyOriginalLength").asInt())
+                    .isEqualTo(page.getBytes(StandardCharsets.UTF_8).length);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @DisplayName("沒有任何規則：只回傳網頁，不取值、不渲染訊息、不寫入任何資料表")
+    void noRules_returnsPageOnly(boolean nullRules) throws Exception {
+        String page = "<p id=\"s\">待發貨</p>";
+        enqueue("text/html; charset=UTF-8", page);
+        Map<String, String> before = databaseContents();
+
+        JsonNode data = dryRun(ResponseFormat.HTML, "-", nullRules ? null : List.of());
+
+        assertThat(databaseContents()).isEqualTo(before);
+        assertThat(data).isEqualTo(objectMapper.readTree("""
+                {"ok":true,"httpStatus":200,"failureReason":null,"failureDetail":null,
+                 "values":{},"items":[],"renderedMessage":null,
+                 "body":"<p id=\\"s\\">待發貨</p>","bodyTruncated":false,"bodyOriginalLength":%d,
+                 "computedValues":{},"selectorMatchCounts":{}}"""
+                .formatted(page.getBytes(StandardCharsets.UTF_8).length)));
+    }
+
+    @Test
+    @DisplayName("沒有任何規則而抓取失敗：回應與有規則時相同")
+    void noRules_fetchFailure() throws Exception {
+        enqueue("application/json", "{}");
+        JsonNode withRule = dryRun(ResponseFormat.HTML, "-", rule("status", "#s", null));
+        enqueue("application/json", "{}");
+
+        assertThat(dryRun(ResponseFormat.HTML, "-", List.of())).isEqualTo(withRule);
+        assertThat(withRule.get("failureReason").asString()).isEqualTo("NON_HTML_CONTENT_TYPE");
+    }
+
+    @Test
+    @DisplayName("JSON 試跑仍截斷在 256 KB；沒有規則時照舊渲染訊息")
+    void json_unchanged() throws Exception {
+        enqueue("application/json", "{\"a\":\"" + "x".repeat(MAX_TEST_BODY_BYTES) + "\"}");
+
+        JsonNode data = dryRun(ResponseFormat.JSON, "固定文字", List.of());
 
         assertThat(data.get("ok").asBoolean()).isTrue();
-        assertThat(data.get("values").get("status").asString()).isEqualTo("待發貨");
+        assertThat(data.get("renderedMessage").asString()).isEqualTo("固定文字");
         assertThat(data.get("bodyTruncated").asBoolean()).isTrue();
         assertThat(data.get("body").asString()).hasSize(MAX_TEST_BODY_BYTES);
-        assertThat(data.get("bodyOriginalLength").asInt()).isEqualTo(page.getBytes(StandardCharsets.UTF_8).length);
     }
 
     @Test

@@ -729,7 +729,7 @@ public final class AdminDto {
      * @param ok                 true = 抓取與解析都成功（不代表「有變更」——試跑沒有比對基準）
      * @param failureReason      ok=false 時的分類：{@code BLOCKED_URL}、{@code PARSE_ERROR}，
      *                           或 {@code FetchResult.Reason} 的名稱（{@code TIMEOUT} 等）
-     * @param body               ok=true 時：抓到的原始回應內容，超過 256 KB 時被截斷；
+     * @param body               ok=true 時：抓到的原始回應內容，JSON 超過 256 KB 時被截斷，HTML 不截斷；
      *                           ok=false 時為 {@code null}，唯一例外是 {@code HTML} 監控的
      *                           {@code PARSE_ERROR}——少了它使用者無從修正選擇器
      * @param bodyTruncated      {@code body} 是否已被截斷；{@code values} /

@@ -488,9 +488,8 @@ DTO、不進任何 log。**
 
 ### 4.2 欄位選取器（取代手打 JsonPointer）
 
-> **只適用回應格式為 JSON 的監控。** HTML 監控沒有選取樹、插入按鈕，也沒有 §4.3 的
-> 「再抓一次比對」：CSS 選擇器要自己填（可從瀏覽器開發者工具複製），再用「立即測試」
-> 看每條規則取到的值與符合元素數。見 [11](11-API監控輪詢設計.md) §6.4、§11。
+> **下面的選取樹只適用回應格式為 JSON 的監控。** HTML 監控改用本節最後的「HTML 的點選
+> 取值」，也沒有 §4.3 的「再抓一次比對」。
 
 按「立即測試」抓一次 → 把回應 JSON 渲染成可展開的樹 → **點任一節點就把它的
 JsonPointer 插入解析規則**，並自動用最後一段路徑當欄位名（可改）。
@@ -508,16 +507,32 @@ JsonPointer 插入解析規則**，並自動用最後一段路徑當欄位名（
 - 回應帶目標 API 的**原始回應內容**（`MonitorTestOutcome.Success.body`），這是對
   「持久化路徑不得回顯回應內容」規則的**刻意放寬**——不落地、不進 log、端點帶
   `Cache-Control: no-store`。沒有它就畫不出樹。
-- body 上限 **256 KB**（UTF-8 位元組），超過就截斷並回 `bodyTruncated` / `bodyOriginalLength`。
+- JSON 的 body 上限 **256 KB**（UTF-8 位元組），超過就截斷並回 `bodyTruncated` / `bodyOriginalLength`。
   截斷點可能切在多位元組字元中間（會變 U+FFFD，不拋例外）。
   **截斷只影響回給瀏覽器的那份 body**；`values` / `items` / `renderedMessage` 一律用完整 body 算。
-- HTML 監控取值失敗時（`MonitorTestOutcome.ParseFailed`）同樣會帶 body，規則與上面相同；
+- HTML 監控取值失敗時（`MonitorTestOutcome.ParseFailed`）同樣會帶 body；HTML 的 body 一律不截斷；
   JSON 的解析失敗不帶。
 - ⚠️ `NEW_ITEMS` 模式下 `itemPointer` 或 `itemKeyPointer` 空白時，**刻意回空的項目預覽但仍帶
   body**——不然使用者要先填 pointer 才能看到樹、要先看到樹才知道 pointer 怎麼填，picker
   流程會卡死。
 - 試跑**絕不送出通知、絕不寫入任何狀態**：`ApiMonitorTestRunner` 連 `NotificationService`
   和 `ApiMonitorStore` 都沒有注入，不是「不呼叫」而是連可以呼叫的依賴都不存在。
+
+**HTML 的點選取值**
+
+回應格式選 HTML 時，不必先有選擇器：規則與訊息模板都空著也能按「立即測試」，抓到的網頁
+會畫在隔離預覽框。點一下要監控的文字，面板會顯示產生的選擇器、文字與可改取的屬性，也能
+「選上一層」；按「加入規則」後自動重新測試一次，**以伺服器取到的值為準**。
+
+- 預覽不執行 JavaScript，預覽裡看不到的內容監控也抓不到。樣式與圖片由操作者的瀏覽器直接
+  向目標網站載入。
+- 選擇器依序嘗試，取第一個在原始網頁上唯一的：`#id` → `.class` → `標籤.class1.class2` →
+  從最近的 id／class 祖先（沒有就 `body`）往下的路徑，同標籤有多個時加 `:nth-of-type(n)`。
+  含特殊字元的 id／class（例如 `md:w-1/2`）不採用。超過 500 字元或不唯一就請使用者自己填。
+- 自動命名為 `value`、`value_2`…，可自行改名。
+- 實作在 `app.js` 的 `htmlPicker()`、`buildPreviewHtml()`、`cleanPreview()`、
+  `buildSelector()`。**改動預覽框前先讀** [ADR-0015](adr/0015-後台以隔離預覽框顯示第三方-HTML.md)：
+  sandbox 絕不可加 `allow-scripts`。
 
 ### 4.3 變動欄位偵測
 

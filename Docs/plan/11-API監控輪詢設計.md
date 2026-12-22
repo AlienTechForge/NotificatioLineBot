@@ -1,7 +1,7 @@
 # 11 — API 監控輪詢設計
 
 > 校訂日期：2026-09-21。依 2026-09-21 main 的程式碼核對；歷史方案與未實作項目另行標示。
-> 2026-12-22 補上 HTML 回應支援（V8），只重新核對相關段落。
+> 2026-12-22 補上 HTML 回應支援（V8）與點選取值，只重新核對相關段落。
 
 > 定時打使用者設定的 API 或網頁，比對回應，**有變更才發通知**。
 >
@@ -10,7 +10,8 @@
 > [06-LINE整合設計](06-LINE整合設計.md)（月配額限制）、
 > [12-API監控易用性升級](12-API監控易用性升級.md)（匯入、樣板、站台登入狀態）、
 > [13-監控計算欄位設計](13-監控計算欄位設計.md)（`computed_fields` 計算欄位）、
-> [ADR-0014](adr/0014-監控支援-HTML-回應.md)（為什麼放寬「只吃 JSON」）。
+> [ADR-0014](adr/0014-監控支援-HTML-回應.md)（為什麼放寬「只吃 JSON」）、
+> [ADR-0015](adr/0015-後台以隔離預覽框顯示第三方-HTML.md)（後台的網頁預覽怎麼隔離）。
 >
 > 本文描述的是**已實作**的行為；當初規劃但沒做的項目一律標 ⏳，
 > 已知缺口集中在 §14。
@@ -31,7 +32,7 @@
 - 不做 GraphQL、SOAP；回應只支援 JSON 與 HTML，不支援 XML、RSS、純文字
 - HTML 只解析伺服器回傳的原始碼：不執行 JavaScript、不載入頁面引用的外部資源，
   因此載入後才由前端程式填上的內容抓不到
-- HTML 不支援整包比對與新項目模式，也不支援 XPath、正規表示式選擇器與視覺化點選
+- HTML 不支援整包比對與新項目模式，也不支援 XPath 與正規表示式選擇器
 - 不解壓縮回應（gzip／br）。`ApiFetcher` 自己不送 `Accept-Encoding`，
   從瀏覽器複製請求時若把這個 header 一起貼進來，要手動刪掉
 - 不做 webhook 反向接收（那是另一個功能）
@@ -662,14 +663,22 @@ compact constructor 對每個 `null` 或非正值套用預設值，所以 yml �
 
 | | `JSON` | `HTML` |
 |---|---|---|
-| `compareMode` | 三種皆可 | 只能 `EXTRACTED`，且至少一條規則 |
+| `compareMode` | 三種皆可 | 只能 `EXTRACTED`；建立與更新至少一條規則，試跑可以沒有 |
 | `extractRules[]` | `name`、`pointer`；帶 `selector`／`attribute` 回 400 | `name`、`selector`、選填 `attribute`；帶 `pointer` 回 400 |
 | `attribute` 格式 | — | `[A-Za-z_:][A-Za-z0-9_.:-]{0,63}` |
 
 試跑（`ApiMonitorTestRunner`）走的是**跟排程完全相同**的 `OutboundUrlGuard` 檢查 ——
 否則它就是一個繞過所有防護的 SSRF 入口。試跑成功時回應會帶目標的原始回應內容
-（最多 256 KB；JSON 用來畫成可展開的欄位選取樹，HTML 只以純文字顯示），
+（JSON 用來畫成可展開的欄位選取樹，HTML 用來畫點選取值的預覽），
 這正是它必須 `no-store` 的原因。
+
+`body` 上限依格式不同：JSON 最多 256 KB，超過就截斷並回 `bodyTruncated = true`；
+HTML 不另外截斷，最多就是抓取上限 `app.monitor.max-body-bytes`（預設 1 MB）——截斷的
+網頁後半段會點不到。
+
+**HTML 試跑可以沒有任何規則**：只抓網頁、不取值，回 `ok = true`、空的 `values` 與
+`selectorMatchCounts`，`renderedMessage` 為 `null`。這是點選取值的第一步，否則得先有
+選擇器才看得到網頁。`messageTemplate` 仍是必填，後台在使用者還沒填時以 `-` 代送。
 
 HTML 試跑另外回 `selectorMatchCounts`（規則名稱 → 符合元素數；JSON 恆為 `{}`）。
 **HTML 取值失敗（`PARSE_ERROR`）時仍會帶 `httpStatus`、`body` 與這份計數**，
@@ -695,7 +704,10 @@ HTML 試跑另外回 `selectorMatchCounts`（規則名稱 → 符合元素數；
   「指定欄位」，規則列改成「CSS 選擇器＋屬性（選填）」，欄位選取樹、插入按鈕與
   「再抓一次比對」都不出現。測試結果逐條列出取到的值與符合元素數，空字串顯示
   `（空字串）`，0 個符合會特別標示，網頁原始碼以純文字呈現
-- 全部 DOM 寫入走 `textContent`，不用 `innerHTML`（照 `app.js` 既有慣例）
+- **點選取值**（只有 HTML）：抓到的網頁畫在隔離預覽框，點元素就產生選擇器並加入規則。
+  見 [12](12-API監控易用性升級.md) §4.2
+- 全部 DOM 寫入走 `textContent`，不用 `innerHTML`（照 `app.js` 既有慣例）。唯一例外是
+  點選取值的預覽框，見 [ADR-0015](adr/0015-後台以隔離預覽框顯示第三方-HTML.md)
 
 ---
 
@@ -723,6 +735,7 @@ HTML 試跑另外回 `selectorMatchCounts`（規則名稱 → 符合元素數；
 - HTML 端到端：首次只建基準 → 選取範圍外的內容變了不通知 → 選取的值變了才通知
 - HTML 選擇器落空：`FAILED` 且保留基準；`error_message` 與 log 不含網頁內容；恢復後值沒變就不通知
 - 切換回應格式：清掉基準、下一次成功不通知；沒切換的編輯不動基準
+- HTML 試跑：零條規則只回網頁、不寫任何資料表；超過 256 KB 的網頁不截斷，JSON 仍截斷
 - V8 的兩條 CHECK 擋得住不合法的列；既有列落在 `JSON`
 - 試跑不寫監控基準／run／seen-item 或通知；但會連線目標，站台登入可寫 token 快取及失敗停用狀態
 

@@ -67,7 +67,7 @@ POST /api/v1/notifications
 → 比對（EXTRACTED 缺值／null 視為失敗，保留上次基準）→ 套訊息模板 → 走同一條派送管線送出 → 結果寫進 `api_monitor_run`。
 
 - **兩種回應格式**：`JSON`（預設）與 `HTML`，由使用者明確指定。HTML 只讀伺服器回傳的原始碼、
-  不執行 JavaScript，而且只支援 `EXTRACTED`
+  不執行 JavaScript，而且只支援 `EXTRACTED`；後台可以直接在網頁預覽上點選要監控的文字
 - **三種比對模式**：`WHOLE_BODY`（整包 body）、`EXTRACTED`（取出的值）、
   `NEW_ITEMS`（清單新增項，用 `api_monitor_seen_item` 去重）
 - **設定用貼的**：可以直接貼瀏覽器複製的 `curl` 指令或 `fetch` 程式碼，也支援 JSON bundle 匯入
