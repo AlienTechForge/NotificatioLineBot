@@ -705,6 +705,7 @@
 
         const modeTd = el('td');
         modeTd.append(el('span', 'tag tag--target', COMPARE_MODE_LABEL[m.compareMode] || m.compareMode));
+        if (m.responseFormat === 'HTML') modeTd.append(' ', el('span', 'tag tag--muted', 'HTML'));
         tr.append(modeTd);
 
         tr.append(monitorStatusCell(m));
@@ -834,12 +835,14 @@
         clearImportState();
         fillClientSelect($('monClient'));
         $('monInterval').value = 60;
+        $('monResponseFormat').value = 'JSON';
         $('monCompareMode').value = 'WHOLE_BODY';
         $('monEnabled').checked = true;
         $('monNotifyOnFailure').checked = true;
         $('monHeaders').value = '';
         renderHeadersCurrentHint(null);
         fillLoginSelect(null);
+        compareModeBeforeHtml = null;
         templatePristine = true;
         setRuleRows([]);
         setSecretsExisting([]);
@@ -848,12 +851,13 @@
         refreshDefaultTemplateIfPristine();
         clearTestResult();
         syncMonitorMethod();
-        syncMonitorCompareMode();
+        syncMonitorResponseFormat();
         $('monitorDialog').showModal();
     }
 
     function openMonitorEdit(m) {
         editingMonitor = m;
+        compareModeBeforeHtml = null;
         templatePristine = false; // 編輯既有監控不套用任何預設，一律顯示已存的值（doc 14 §2.2 末段）
         $('monitorTitle').textContent = '編輯監控：' + m.name;
         $('monitorError').hidden = true;
@@ -867,6 +871,7 @@
         $('monHeaders').value = '';
         renderHeadersCurrentHint(m);
         $('monInterval').value = m.intervalSeconds;
+        $('monResponseFormat').value = m.responseFormat || 'JSON';
         $('monCompareMode').value = m.compareMode;
         setRuleRows(m.extractRules || []);
         setSecretsExisting(m.secretNames || []);
@@ -882,7 +887,7 @@
         fillLoginSelect(m.loginId);
         clearTestResult();
         syncMonitorMethod();
-        syncMonitorCompareMode();
+        syncMonitorResponseFormat();
         $('monitorDialog').showModal();
     }
 
@@ -940,6 +945,35 @@
         $('monBodyField').hidden = $('monMethod').value !== 'POST';
     }
 
+    function isHtmlFormat() {
+        return $('monResponseFormat').value === 'HTML';
+    }
+
+    /** 切到 HTML 前選的比對模式，切回 JSON 時還原；null = 這次開啟抽屜後還沒切換過。 */
+    let compareModeBeforeHtml = null;
+
+    /** 標了 data-format 的說明與輸入框只在對應的回應格式下顯示。HTML 只支援「指定欄位」，所以把比對模式鎖住。 */
+    function syncMonitorResponseFormat() {
+        const format = $('monResponseFormat').value;
+        $('monitorForm').querySelectorAll('[data-format]').forEach((n) => { n.hidden = n.dataset.format !== format; });
+        $('monRulesRows').querySelectorAll('.rule-row').forEach((r) => r.classList.toggle('rule-row--html', isHtmlFormat()));
+        $('monCompareMode').disabled = isHtmlFormat();
+        syncMonitorCompareMode();
+    }
+
+    /** 使用者切換回應格式。舊格式的測試結果（含「插入」按鈕）不再適用，一併清掉。 */
+    function changeMonitorResponseFormat() {
+        if (isHtmlFormat()) {
+            compareModeBeforeHtml = $('monCompareMode').value;
+            $('monCompareMode').value = 'EXTRACTED';
+            if (!$('monRulesRows').childElementCount) addRuleRow('', '');
+        } else if (compareModeBeforeHtml) {
+            $('monCompareMode').value = compareModeBeforeHtml;
+        }
+        clearTestResult();
+        syncMonitorResponseFormat();
+    }
+
     function syncMonitorCompareMode() {
         $('monItemPointerField').hidden = $('monCompareMode').value !== 'NEW_ITEMS';
     }
@@ -957,10 +991,11 @@
 
     function setRuleRows(rules) {
         $('monRulesRows').replaceChildren();
-        (rules || []).forEach((r) => addRuleRow(r.name, r.pointer));
+        (rules || []).forEach((r) => addRuleRow(r.name, r.pointer, r.selector, r.attribute));
     }
 
-    function addRuleRow(name, pointer) {
+    /** 每列同時帶 JSON 與 HTML 的輸入框，依回應格式顯示其中一組；切換格式不會弄丟已填的內容。 */
+    function addRuleRow(name, pointer, selector, attribute) {
         const row = el('div', 'rule-row');
         const nameInput = document.createElement('input');
         nameInput.type = 'text';
@@ -972,21 +1007,46 @@
         pointerInput.placeholder = 'JsonPointer，例如 /data/0/status';
         pointerInput.className = 'rule-row__pointer';
         pointerInput.value = pointer || '';
+        pointerInput.dataset.format = 'JSON';
+        const selectorInput = document.createElement('input');
+        selectorInput.type = 'text';
+        selectorInput.placeholder = 'CSS 選擇器，例如 #order-status';
+        selectorInput.className = 'rule-row__selector';
+        selectorInput.value = selector || '';
+        selectorInput.dataset.format = 'HTML';
+        const attributeInput = document.createElement('input');
+        attributeInput.type = 'text';
+        attributeInput.placeholder = '屬性（選填），例如 data-status';
+        attributeInput.className = 'rule-row__attribute';
+        attributeInput.value = attribute || '';
+        attributeInput.dataset.format = 'HTML';
         const removeBtn = el('button', 'btn btn--sm btn--ghost', '移除');
         removeBtn.type = 'button';
         removeBtn.addEventListener('click', () => { row.remove(); refreshDefaultTemplateIfPristine(); });
-        row.append(nameInput, pointerInput, removeBtn);
+        row.append(nameInput, pointerInput, selectorInput, attributeInput, removeBtn);
         $('monRulesRows').append(row);
+        syncMonitorResponseFormat();
         refreshDefaultTemplateIfPristine();
     }
 
     function collectRuleRows() {
+        if (isHtmlFormat()) return collectHtmlRuleRows();
         return Array.from($('monRulesRows').querySelectorAll('.rule-row'))
             .map((row) => ({
                 name: row.querySelector('.rule-row__name').value.trim(),
                 pointer: row.querySelector('.rule-row__pointer').value.trim(),
             }))
             .filter((r) => r.name || r.pointer);
+    }
+
+    function collectHtmlRuleRows() {
+        return Array.from($('monRulesRows').querySelectorAll('.rule-row'))
+            .map((row) => ({
+                name: row.querySelector('.rule-row__name').value.trim(),
+                selector: row.querySelector('.rule-row__selector').value.trim(),
+                attribute: row.querySelector('.rule-row__attribute').value.trim() || null,
+            }))
+            .filter((r) => r.name || r.selector || r.attribute);
     }
 
     // ---- 預設訊息模板：doc 14 §2 ----
@@ -1524,10 +1584,11 @@
             secrets: collectSecretRows(),
             intervalSeconds: Number($('monInterval').value),
             enabled: $('monEnabled').checked,
+            responseFormat: $('monResponseFormat').value,
             compareMode: $('monCompareMode').value,
             extractRules: collectRuleRows(),
-            itemPointer: $('monItemPointer').value.trim() || null,
-            itemKeyPointer: $('monItemKeyPointer').value.trim() || null,
+            itemPointer: isHtmlFormat() ? null : $('monItemPointer').value.trim() || null,
+            itemKeyPointer: isHtmlFormat() ? null : $('monItemKeyPointer').value.trim() || null,
             computedFields: collectComputedFieldRows(),
             messageTemplate: $('monTemplate').value,
             notifyOnFailure: $('monNotifyOnFailure').checked,
@@ -1703,6 +1764,7 @@
             requestBody: form.requestBody,
             headers: form.headers,
             secrets: form.secrets,
+            responseFormat: form.responseFormat,
             compareMode: form.compareMode,
             extractRules: form.extractRules,
             itemPointer: form.itemPointer,
@@ -1726,6 +1788,7 @@
 
         const btn = $('monTestBtn');
         btn.disabled = true; btn.textContent = '測試中…';
+        $('monResponseFormat').disabled = true; // 測試途中換格式，回來的結果會跟表單對不上
         $('monRetestBtn').hidden = true;
         const box = $('monTestResult');
         box.hidden = false;
@@ -1733,11 +1796,18 @@
         try {
             const result = await call('/monitors/test', { method: 'POST', body: JSON.stringify(body) });
             resetFieldVolatility();
+            if (form.responseFormat === 'HTML') {
+                renderHtmlTestResult(result, form);
+                return;
+            }
             lastMonitorTest = result.ok ? { result, compareMode: form.compareMode } : null;
             renderMonitorTestResult(result, form.compareMode, null, form.messageTemplate);
         } catch (e) {
             box.replaceChildren(el('div', 'notice notice--error', e.message));
-        } finally { btn.disabled = false; btn.textContent = '立即測試'; }
+        } finally {
+            btn.disabled = false; btn.textContent = '立即測試';
+            $('monResponseFormat').disabled = false;
+        }
     }
 
     /** 「再抓一次」：跟上一次成功結果比對，標出變動欄位——設定監控最花時間的一步，見 doc 12 §4.3。 */
@@ -1754,6 +1824,7 @@
 
         const btn = $('monRetestBtn');
         btn.disabled = true; btn.textContent = '再抓取中…';
+        $('monResponseFormat').disabled = true;
         try {
             const result = await call('/monitors/test', { method: 'POST', body: JSON.stringify(body) });
             let diffInfo = null;
@@ -1767,7 +1838,82 @@
             if (result.ok) toast('已再抓一次並比對');
         } catch (e) {
             toast(e.message, true);
-        } finally { btn.disabled = false; btn.textContent = '再抓一次比對'; }
+        } finally {
+            btn.disabled = false; btn.textContent = '再抓一次比對';
+            $('monResponseFormat').disabled = false;
+        }
+    }
+
+    function testFailureNotice(result) {
+        return el('div', 'notice notice--error', `${result.failureReason || '失敗'}`
+            + (result.httpStatus ? `（HTTP ${result.httpStatus}）` : '')
+            + `：${result.failureDetail || ''}`);
+    }
+
+    /** HTML 監控的測試結果。網頁內容不受信任，只用 textContent 顯示，不建樹也不提供「再抓一次比對」。 */
+    function renderHtmlTestResult(result, form) {
+        const box = $('monTestResult');
+        box.replaceChildren(result.ok
+            ? el('div', 'notice notice--success', `抓取成功（HTTP ${result.httpStatus}）。`)
+            : testFailureNotice(result));
+
+        const computed = Object.entries(result.computedValues || {});
+        if (computed.length) {
+            box.append(el('p', 'fieldset-label', '計算欄位（拿去跟瀏覽器實際送出的值比對）'));
+            const list = el('ul', 'tag-set');
+            computed.forEach(([k, v]) => list.append(valueChip(k, v, null, k)));
+            box.append(list);
+        }
+
+        const counts = Object.entries(result.selectorMatchCounts || {});
+        if (counts.length) {
+            box.append(el('p', 'fieldset-label', '每條規則的結果'));
+            box.append(htmlRuleTable(result, counts));
+            if (!result.ok && form.extractRules.some((r) => r.attribute && result.selectorMatchCounts[r.name] > 0)) {
+                box.append(el('p', 'hint', '有符合元素、名稱卻仍列在上面的錯誤訊息裡，代表第一個符合的元素沒有你填的屬性。'));
+            }
+        }
+
+        if (result.ok) {
+            templateCaveatNotices(form.messageTemplate, 'EXTRACTED').forEach((msg) => {
+                box.append(el('div', 'notice notice--warning', msg));
+            });
+            box.append(el('p', 'fieldset-label', '渲染後的訊息'));
+            box.append(el('pre', 'test-message', result.renderedMessage || '（空）'));
+        }
+
+        if (result.body) {
+            box.append(el('p', 'fieldset-label', '抓到的網頁原始碼（純文字）'));
+            if (result.bodyTruncated) {
+                box.append(el('div', 'notice notice--warning',
+                    `內容已被截斷：原始 ${result.bodyOriginalLength} bytes，只顯示前 256 KB。取值仍使用完整內容。`));
+            }
+            box.append(el('pre', 'test-message test-message--source', result.body));
+        }
+    }
+
+    function htmlRuleTable(result, counts) {
+        const table = el('table', 'grid');
+        const head = el('tr');
+        head.append(th('規則'));
+        if (result.ok) head.append(th('取到的值'));
+        head.append(th('符合元素數'));
+        const thead = el('thead');
+        thead.append(head);
+        const tbody = el('tbody');
+        counts.forEach(([name, count]) => {
+            const tr = el('tr');
+            tr.append(tdMono(name));
+            if (result.ok) tr.append(td(result.values[name] === '' ? '（空字串）' : result.values[name]));
+            const countTd = el('td');
+            countTd.append(el('span', 'tag ' + (count ? 'tag--active' : 'tag--danger'), count ? String(count) : '0（沒有符合）'));
+            tr.append(countTd);
+            tbody.append(tr);
+        });
+        table.append(thead, tbody);
+        const wrap = el('div', 'table-wrap');
+        wrap.append(table);
+        return wrap;
     }
 
     function renderMonitorTestResult(result, compareMode, diffInfo, messageTemplate) {
@@ -1775,10 +1921,7 @@
         box.replaceChildren();
 
         if (!result.ok) {
-            const detail = `${result.failureReason || '失敗'}`
-                + (result.httpStatus ? `（HTTP ${result.httpStatus}）` : '')
-                + `：${result.failureDetail || ''}`;
-            box.append(el('div', 'notice notice--error', detail));
+            box.append(testFailureNotice(result));
             $('monRetestBtn').hidden = !lastMonitorTest;
             return;
         }
@@ -2598,6 +2741,7 @@
     $('monAddComputedField').addEventListener('click', () => addComputedFieldBlock(null));
     $('monMethod').addEventListener('change', syncMonitorMethod);
     $('monCompareMode').addEventListener('change', syncMonitorCompareMode);
+    $('monResponseFormat').addEventListener('change', changeMonitorResponseFormat);
     $('monitorForm').addEventListener('submit', submitMonitor);
     $('monitorCancel').addEventListener('click', () => $('monitorDialog').close());
     $('monTestBtn').addEventListener('click', testMonitorNow);

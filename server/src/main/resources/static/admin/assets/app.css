@@ -447,7 +447,8 @@ fieldset { border: none; margin: 0; padding: 0; }
     align-items: center; margin-bottom: var(--sp-2);
 }
 .rule-row input { min-height: 38px; }
-@media (max-width: 640px) { .rule-row { grid-template-columns: 1fr; } }
+.rule-row--html { grid-template-columns: 1fr 1.4fr 1.2fr auto; }
+@media (max-width: 640px) { .rule-row, .rule-row--html { grid-template-columns: 1fr; } }
 
 /* ---------------------------------------------------------------- 密鑰／計算欄位（doc 13） */
 
@@ -487,6 +488,8 @@ fieldset { border: none; margin: 0; padding: 0; }
     border-radius: var(--radius-sm); padding: var(--sp-3);
     font-family: var(--font-sans); font-size: 13px; line-height: 1.6;
 }
+
+.test-message--source { max-height: 320px; overflow: auto; font-family: var(--font-mono); font-size: 12px; }
 
 /* chip 附帶「有變動／每次都變」標記時（doc 12 §4.3），讓 tag 跟文字同一行對齊 */
 .diff-chip { display: flex; align-items: center; gap: var(--sp-1); }
