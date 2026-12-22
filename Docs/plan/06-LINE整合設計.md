@@ -212,6 +212,9 @@ LINE 提供的冪等機制。用途：網路逾時時我們不知道請求到底
 - 每批在**建立 delivery 記錄時**就產生並存入 `retry_key` 欄位
 - 所有重試都用同一把；LINE retry key 有效期 24 小時，不能保證跨此期間重試仍去重
 - 不同批用不同把（它們是不同的訊息）
+- LINE 回 `409` 代表同一把 key 的請求**先前已被接受**，官方要求不要再重試。`LineMulticastClient`
+  把它當成 `SENT`，`line_request_id` 記的是 `x-line-accepted-request-id`（當初被接受的那次）。
+  依據：[Retry failed API requests](https://developers.line.biz/en/docs/messaging-api/retrying-api-request/)
 
 ### 5.4 錯誤分類
 

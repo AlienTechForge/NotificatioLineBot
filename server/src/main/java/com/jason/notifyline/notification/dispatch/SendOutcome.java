@@ -6,7 +6,8 @@ package com.jason.notifyline.notification.dispatch;
  * <p>分類決定了批次接下來怎麼走，所以每一類的界線都要能一句話說清楚。
  *
  * @param kind          分類
- * @param lineRequestId LINE 回應的 {@code x-line-request-id}，只有 SENT 才有
+ * @param lineRequestId 被 LINE 接受的那次請求的 {@code x-line-request-id}，只有 SENT 才有；
+ *                      LINE 回 409（先前已接受）時取自 {@code x-line-accepted-request-id}
  * @param errorCode     寫進 {@code notification_delivery.error_code} 的短碼
  * @param errorMessage  給人看的細節
  */
