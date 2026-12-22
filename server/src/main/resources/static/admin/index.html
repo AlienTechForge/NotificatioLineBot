@@ -491,7 +491,17 @@
             <section class="form-section">
                 <div class="form-section__head">
                     <h4 class="form-section__title"><span class="form-section__num">4</span>怎麼判斷有變化</h4>
-                    <p class="form-section__desc">決定「什麼算變了」。抓下來的內容用「先測一次」展開成樹，點節點就能填進抽取欄位。</p>
+                    <p class="form-section__desc" data-format="JSON">決定「什麼算變了」。抓下來的內容用「先測一次」展開成樹，點節點就能填進抽取欄位。</p>
+                    <p class="form-section__desc" data-format="HTML" hidden>決定「什麼算變了」。用 CSS 選擇器指出要看網頁上的哪個位置，那裡的文字變了才通知。</p>
+                </div>
+
+                <div class="field">
+                    <label for="monResponseFormat">回應格式</label>
+                    <select id="monResponseFormat">
+                        <option value="JSON">JSON（API）</option>
+                        <option value="HTML">HTML（網頁）</option>
+                    </select>
+                    <p class="hint" data-format="HTML" hidden>只讀伺服器回傳的網頁原始碼，不執行 JavaScript。載入後才由 JavaScript 填上的文字抓不到。</p>
                 </div>
 
                 <div class="field">
@@ -505,7 +515,8 @@
 
                 <div class="field">
                     <p class="fieldset-label">抽取欄位</p>
-                    <p class="hint">JsonPointer 位置，訊息模板用 <code>{{value.NAME}}</code> 引用。</p>
+                    <p class="hint" data-format="JSON">JsonPointer 位置，訊息模板用 <code>{{value.NAME}}</code> 引用。</p>
+                    <p class="hint" data-format="HTML" hidden>取第一個符合元素的文字；填了屬性就改取該屬性的值。訊息模板用 <code>{{value.NAME}}</code> 引用。選到的內容會進 LINE 訊息，請只選狀態欄位，避開姓名、電話與地址。</p>
                     <div id="monRulesRows"></div>
                     <button type="button" class="btn btn--sm" id="monAddRule" style="margin-top:var(--sp-2)">
                         <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
@@ -667,7 +678,8 @@
                             再抓一次比對
                         </button>
                     </div>
-                    <p class="hint">「再抓一次比對」會標出跟上次不一樣的欄位——每次都在變的欄位（時間戳、隨機碼）不適合當監控目標。</p>
+                    <p class="hint" data-format="HTML" hidden>測試會列出每條規則取到的值、符合的元素數，以及抓到的網頁原始碼。</p>
+                    <p class="hint" data-format="JSON">「再抓一次比對」會標出跟上次不一樣的欄位——每次都在變的欄位（時間戳、隨機碼）不適合當監控目標。</p>
                     <div id="monTestResult" hidden></div>
                 </div>
             </section>

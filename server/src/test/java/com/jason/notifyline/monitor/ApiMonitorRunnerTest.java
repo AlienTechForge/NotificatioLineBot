@@ -427,7 +427,7 @@ class ApiMonitorRunnerTest {
         return new ClaimedMonitor(
                 7L, "login monitor", "https://target.example/api", "GET", null, headers,
                 CompareMode.WHOLE_BODY, List.of(new ExtractRule("status", "/status")), null, null,
-                "{{value.status}}", null, Map.of(), true, Set.of(), Map.of(), List.of(), 42L);
+                "{{value.status}}", null, Map.of(), true, Set.of(), Map.of(), List.of(), 42L, null);
     }
 
     private void stubFetchSuccess() {

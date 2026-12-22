@@ -637,7 +637,7 @@ curl -sS "${HOST}${PATH_}" \
 
 三支帶 `Cache-Control: no-store` 的端點：`POST /admin/api/monitors/test`、`GET /admin/api/monitors/{id}/headers`、`POST /admin/api/monitors/import`。
 
-監控相關端點的欄位語意（`compareMode`、`extractRules`、`computedFields`、模板佔位符等）見 [11-API監控輪詢設計](11-API監控輪詢設計.md)、[12-API監控易用性升級](12-API監控易用性升級.md)、[13-監控計算欄位設計](13-監控計算欄位設計.md)。
+監控相關端點的欄位語意（`responseFormat`、`compareMode`、`extractRules`、`computedFields`、模板佔位符等）見 [11-API監控輪詢設計](11-API監控輪詢設計.md)、[12-API監控易用性升級](12-API監控易用性升級.md)、[13-監控計算欄位設計](13-監控計算欄位設計.md)。
 
 ### 9.3 幾個容易踩到的點
 

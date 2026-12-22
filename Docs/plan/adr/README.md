@@ -23,6 +23,7 @@
 | [0011](0011-管理介面採帳密登入.md) | 管理介面採帳密登入（帳密來源現由 ADR-0013 改為主機 `.env`） | Accepted / amended |
 | [0012](0012-Admin-UI-採原生靜態資源.md) | Admin UI 採原生靜態資源並由 Spring Boot 直接服務 | Accepted |
 | [0013](0013-公開原始碼與私人維運分離.md) | 公開原始碼與私人 Operations／Actions 分離 | Accepted |
+| [0014](0014-監控支援-HTML-回應.md) | 監控支援 HTML 回應（引入 jsoup，放寬「只吃 JSON」） | Accepted |
 
 ## 格式
 

@@ -3,6 +3,7 @@ package com.jason.notifyline.monitor;
 import com.jason.notifyline.monitor.domain.CompareMode;
 import com.jason.notifyline.monitor.domain.ComputedField;
 import com.jason.notifyline.monitor.domain.ExtractRule;
+import com.jason.notifyline.monitor.domain.ResponseFormat;
 
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -59,6 +60,7 @@ import java.util.Set;
  *                       等待，取件當下換到的 token 送出去時可能已經過期。
  *                       {@code ApiMonitorRunner} 在真正要送出的那一刻才向
  *                       {@code SiteLoginService} 要，才能保證新鮮
+ * @param responseFormat 預期的回應格式；{@code null} 視為 {@code JSON}
  */
 public record ClaimedMonitor(
         Long id,
@@ -78,7 +80,8 @@ public record ClaimedMonitor(
         Set<String> seenKeys,
         Map<String, String> secrets,
         List<ComputedField> computedFields,
-        Long loginId) {
+        Long loginId,
+        ResponseFormat responseFormat) {
 
     public ClaimedMonitor {
         headers = headers == null ? Map.of() : Map.copyOf(headers);
@@ -90,6 +93,7 @@ public record ClaimedMonitor(
         seenKeys = seenKeys == null ? Set.of() : Set.copyOf(seenKeys);
         secrets = secrets == null ? Map.of() : Map.copyOf(secrets);
         computedFields = computedFields == null ? List.of() : List.copyOf(computedFields);
+        responseFormat = responseFormat == null ? ResponseFormat.JSON : responseFormat;
     }
 
     /**
@@ -112,7 +116,8 @@ public record ClaimedMonitor(
                           boolean firstRun,
                           Set<String> seenKeys) {
         this(id, name, url, method, requestBody, headers, compareMode, extractRules, itemPointer, itemKeyPointer,
-                messageTemplate, lastFingerprint, lastState, firstRun, seenKeys, Map.of(), List.of(), null);
+                messageTemplate, lastFingerprint, lastState, firstRun, seenKeys, Map.of(), List.of(), null,
+                ResponseFormat.JSON);
     }
 
     /**
@@ -137,7 +142,8 @@ public record ClaimedMonitor(
                           Map<String, String> secrets,
                           List<ComputedField> computedFields) {
         this(id, name, url, method, requestBody, headers, compareMode, extractRules, itemPointer, itemKeyPointer,
-                messageTemplate, lastFingerprint, lastState, firstRun, seenKeys, secrets, computedFields, null);
+                messageTemplate, lastFingerprint, lastState, firstRun, seenKeys, secrets, computedFields, null,
+                ResponseFormat.JSON);
     }
 
     /** 防禦性複製，理由同 {@code ApiMonitor.getLastFingerprint()}。 */

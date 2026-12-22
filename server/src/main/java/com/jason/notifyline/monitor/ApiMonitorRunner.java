@@ -4,6 +4,7 @@ import com.jason.notifyline.common.ApiException;
 import com.jason.notifyline.common.LineLimits;
 import com.jason.notifyline.monitor.compute.ComputedFieldEvaluator;
 import com.jason.notifyline.monitor.domain.CompareMode;
+import com.jason.notifyline.monitor.domain.ResponseFormat;
 import com.jason.notifyline.monitor.fetch.ApiFetcher;
 import com.jason.notifyline.monitor.fetch.FetchResult;
 import com.jason.notifyline.monitor.fetch.OutboundUrlGuard;
@@ -12,6 +13,7 @@ import com.jason.notifyline.monitor.login.ResolvedLoginHeader;
 import com.jason.notifyline.monitor.login.SiteLoginService;
 import com.jason.notifyline.monitor.parse.ChangeDetector;
 import com.jason.notifyline.monitor.parse.ChangeResult;
+import com.jason.notifyline.monitor.parse.HtmlExtractor;
 import com.jason.notifyline.monitor.parse.MessageTemplate;
 import com.jason.notifyline.monitor.request.RequestTemplate;
 import com.jason.notifyline.monitor.session.SiteSessionService;
@@ -276,7 +278,7 @@ public class ApiMonitorRunner {
         }
 
         FetchResult fetchResult = fetcher.fetch(new ApiFetcher.FetchRequest(
-                targetUri, monitor.method(), renderedBody, headersWithLogin));
+                targetUri, monitor.method(), renderedBody, headersWithLogin, monitor.responseFormat()));
 
         // 回應後：不論成功或失敗都嘗試合併 Set-Cookie 回 jar（例如 401 也可能夾帶新
         // CSRF token），理由見 FetchResult 類別註解。同樣不能讓這一步的例外蓋掉真正
@@ -295,7 +297,19 @@ public class ApiMonitorRunner {
 
         ChangeResult changeResult;
         try {
-            changeResult = detect(monitor, success.body());
+            if (monitor.responseFormat() == ResponseFormat.HTML) {
+                HtmlExtractor.Extraction extraction = HtmlExtractor.extract(success.body(), monitor.extractRules());
+                if (!extraction.complete()) {
+                    // 任一規則沒取到值就整輪算失敗、不動基準：多半是頁面改版或登入過期，
+                    // 不是「狀態變成空的」。明細只含規則名稱與長度，不含頁面內容。
+                    return failure(startedAt, success.httpStatus(), "PARSE_ERROR",
+                            extraction.failureDetail(), requestHost);
+                }
+                changeResult = changeDetector.detectExtracted(
+                        extraction.values(), monitor.lastFingerprint(), monitor.lastState());
+            } else {
+                changeResult = detect(monitor, success.body());
+            }
         } catch (ApiException e) {
             // 刻意不用 e.getMessage()——JsonExtractor 包的 Jackson 解析例外訊息
             // 常常夾帶原始 JSON 片段，那就是目標 API 的回應內容，直接寫進
@@ -320,6 +334,7 @@ public class ApiMonitorRunner {
         };
     }
 
+    /** {@code JSON} 監控的比對。 */
     private ChangeResult detect(ClaimedMonitor monitor, String body) {
         if (monitor.compareMode() == CompareMode.NEW_ITEMS) {
             // 決策：{{item.NAME}} 沿用監控的 extract_rules 欄位，此模式下相對於

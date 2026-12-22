@@ -11,7 +11,7 @@
 ## 2. 現有架構
 
 Java 21 + Spring Boot 4.1.0 提供 HTTP API、靜態管理後台與背景工作；PostgreSQL 18
-保存通知及投遞 outbox。Flyway V1～V7 建立 15 張應用表，另有 Flyway 自己的歷史表。
+保存通知及投遞 outbox。Flyway V1～V8 建立 15 張應用表，另有 Flyway 自己的歷史表。
 LINE Bot SDK 10.1.0 負責 webhook 驗簽、回覆、Profile 與 multicast。
 
 管理後台直接位於 `server/src/main/resources/static/admin/`，使用原生 HTML／JS／CSS。
@@ -64,7 +64,7 @@ cookie jar、監控密鑰及 Cognito 密碼／token 使用 AES-256-GCM 加密。
 ## 8. 指定時間通知與 API 監控
 
 通知可用 `scheduledAt` 設定一次性的未來時間；沒有 cron 週期通知或 Quartz JobStore。
-監控則按間隔抓取 HTTPS API，使用 JsonPointer 與三種比對模式，必要時透過同一通知管線發送。
+監控則按間隔抓取 HTTPS API 或網頁，JSON 用 JsonPointer、HTML 用 CSS 選擇器取值，支援三種比對模式（HTML 只有指定欄位），必要時透過同一通知管線發送。
 支援 cURL／fetch／JSON 匯入、動態請求模板、計算欄位與 Cognito SRP 自動登入。
 詳見 [11](plan/11-API監控輪詢設計.md)～[15](plan/15-監控站台登入設計.md)。
 

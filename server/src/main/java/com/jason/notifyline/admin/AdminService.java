@@ -27,9 +27,11 @@ import com.jason.notifyline.monitor.domain.ApiMonitorRunRepository;
 import com.jason.notifyline.monitor.domain.CompareMode;
 import com.jason.notifyline.monitor.domain.ComputedField;
 import com.jason.notifyline.monitor.domain.ExtractRule;
+import com.jason.notifyline.monitor.domain.ResponseFormat;
 import com.jason.notifyline.monitor.fetch.OutboundUrlGuard;
 import com.jason.notifyline.monitor.importer.ImportedRequest;
 import com.jason.notifyline.monitor.importer.RequestImporter;
+import com.jason.notifyline.monitor.parse.HtmlExtractor;
 import com.jason.notifyline.monitor.request.RequestTemplate;
 import com.jason.notifyline.monitor.secret.MonitorSecretService;
 import com.jason.notifyline.monitor.session.CookieCodec;
@@ -97,6 +99,9 @@ public class AdminService {
 
     /** {@code extract_rules[].name}，模板用 {@code {{value.NAME}}} 引用，規則見 migration 欄位註解。 */
     private static final Pattern EXTRACT_RULE_NAME = Pattern.compile("[A-Za-z0-9_]{1,32}");
+
+    /** {@code HTML} 抽取規則的屬性名稱。 */
+    private static final Pattern HTML_ATTRIBUTE_NAME = Pattern.compile("[A-Za-z_:][A-Za-z0-9_.:-]{0,63}");
 
     /** {@code monitor_secret.name}，規則同上，見 {@code monitor_secret_name_chk}。 */
     private static final Pattern SECRET_NAME = Pattern.compile("[A-Za-z0-9_]{1,32}");
@@ -488,7 +493,7 @@ public class AdminService {
     public AdminDto.MonitorSummary createMonitor(AdminDto.CreateMonitorRequest request) {
         Client client = requireActiveClient(request.clientId());
         int intervalSeconds = requireValidInterval(request.intervalSeconds());
-        validateExtractRules(request.extractRules());
+        validateExtractRules(request.responseFormat(), request.compareMode(), request.extractRules());
         validateItemPointers(request.compareMode(), request.itemPointer(), request.itemKeyPointer());
 
         // 建立當下沒有「既有 secret」，已知名稱就是這次請求裡的非空白項目——見
@@ -516,6 +521,7 @@ public class AdminService {
             throw new ApiException(ErrorCode.VALIDATION_ERROR, e.getMessage());
         }
 
+        monitor.applyResponseFormat(request.responseFormat(), now);
         monitor = monitors.save(monitor); // 第一次寫入：拿到 id，此時尚未帶 header／secret
 
         // W16：站台登入。與 header 一樣是「另外一件事」，不塞進建構子參數列。
@@ -548,7 +554,7 @@ public class AdminService {
         ApiMonitor monitor = requireMonitor(id);
         Client client = requireActiveClient(request.clientId());
         int intervalSeconds = requireValidInterval(request.intervalSeconds());
-        validateExtractRules(request.extractRules());
+        validateExtractRules(request.responseFormat(), request.compareMode(), request.extractRules());
         validateItemPointers(request.compareMode(), request.itemPointer(), request.itemKeyPointer());
 
         // 已知的 secret 名稱 = 這個監控既有的 ∪ 這次請求裡非空白覆寫／新增的——見
@@ -574,6 +580,9 @@ public class AdminService {
         } catch (IllegalArgumentException e) {
             throw new ApiException(ErrorCode.VALIDATION_ERROR, e.getMessage());
         }
+
+        // 格式改變時會清掉比對基準，要在 applyUpdate 之後——見 ApiMonitor#applyResponseFormat。
+        monitor.applyResponseFormat(request.responseFormat(), now);
 
         // 留空 = 不變更既有 header；非空 = 整份覆寫（見 AdminDto.UpdateMonitorRequest 的說明）。
         // 這個 monitor 的 id 在編輯時早就存在，不會遇到建立時的 AAD 陷阱。
@@ -667,7 +676,7 @@ public class AdminService {
      *                       pattern，或替換後的 url 不是合法 URI（均 400）
      */
     public AdminDto.MonitorTestResult testMonitor(AdminDto.MonitorTestRequest request) {
-        validateExtractRules(request.extractRules());
+        validateExtractRules(request.responseFormat(), request.compareMode(), request.extractRules());
         validateItemPointers(request.compareMode(), request.itemPointer(), request.itemKeyPointer());
 
         Map<String, String> secretValues = resolveTestSecrets(request.monitorId(), request.secrets());
@@ -686,7 +695,7 @@ public class AdminService {
                 name == null ? "(測試)" : name, uri, request.method(), renderedBody, renderedHeaders,
                 request.compareMode(), request.extractRules(),
                 request.itemPointer(), request.itemKeyPointer(), request.messageTemplate(), computedValues,
-                request.loginId());
+                request.loginId(), request.responseFormat());
 
         return AdminDto.MonitorTestResult.from(monitorTestRunner.run(config));
     }
@@ -980,7 +989,20 @@ public class AdminService {
         return intervalSeconds;
     }
 
-    private void validateExtractRules(List<ExtractRule> rules) {
+    /**
+     * 依回應格式驗證抽取規則：{@code JSON} 用 {@code pointer}，{@code HTML} 用
+     * {@code selector}（可再加 {@code attribute}），兩者不可混用。
+     */
+    private void validateExtractRules(ResponseFormat format, CompareMode compareMode, List<ExtractRule> rules) {
+        if (format == ResponseFormat.HTML) {
+            if (compareMode != CompareMode.EXTRACTED) {
+                throw new ApiException(ErrorCode.VALIDATION_ERROR,
+                        "HTML 監控只支援「只比對指定欄位」（compareMode = EXTRACTED）");
+            }
+            if (rules == null || rules.isEmpty()) {
+                throw new ApiException(ErrorCode.VALIDATION_ERROR, "HTML 監控至少要有一條抽取規則");
+            }
+        }
         if (rules == null) {
             return;
         }
@@ -989,7 +1011,27 @@ public class AdminService {
                 throw new ApiException(ErrorCode.VALIDATION_ERROR,
                         "extract rule name must match [A-Za-z0-9_]{1,32}: " + rule.name());
             }
-            validatePointerSyntax(rule.pointer(), "extract rule \"" + rule.name() + "\" pointer");
+            if (format == ResponseFormat.HTML) {
+                validateHtmlRule(rule);
+            } else {
+                validatePointerSyntax(rule.pointer(), "extract rule \"" + rule.name() + "\" pointer");
+                if (rule.selector() != null || rule.attribute() != null) {
+                    throw new ApiException(ErrorCode.VALIDATION_ERROR,
+                            "JSON 監控的抽取規則不可帶 selector 或 attribute：" + rule.name());
+                }
+            }
+        }
+    }
+
+    private static void validateHtmlRule(ExtractRule rule) {
+        if (rule.pointer() != null) {
+            throw new ApiException(ErrorCode.VALIDATION_ERROR,
+                    "HTML 監控的抽取規則不可帶 pointer：" + rule.name());
+        }
+        HtmlExtractor.compile(rule.selector());
+        if (rule.attribute() != null && !HTML_ATTRIBUTE_NAME.matcher(rule.attribute()).matches()) {
+            throw new ApiException(ErrorCode.VALIDATION_ERROR,
+                    "屬性名稱格式不正確（" + rule.name() + "）：" + rule.attribute());
         }
     }
 

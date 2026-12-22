@@ -186,7 +186,8 @@ public class ApiMonitorStore {
                     parseComputedFields(monitor.getComputedFields()),
                     // W16：只帶 id。token 有壽命，取件與實際送出之間隔著租約與排隊時間，
                     // 在這裡先換好的 token 到了要用時可能已經過期——見 ClaimedMonitor#loginId。
-                    monitor.getLoginId()));
+                    monitor.getLoginId(),
+                    monitor.getResponseFormat()));
         }
         return claimed;
     }
@@ -228,6 +229,9 @@ public class ApiMonitorStore {
         if (monitor == null) {
             // 執行期間監控被刪除（後台操作，Wave 4）。沒有列可以回寫，直接放棄這一輪。
             log.warn("回寫成功結果時找不到監控，可能已被刪除：monitorId={}", snapshot.id());
+            return;
+        }
+        if (formatChangedDuringRun(monitor, snapshot)) {
             return;
         }
         Instant now = clock.instant();
@@ -368,6 +372,9 @@ public class ApiMonitorStore {
             log.warn("回寫失敗結果時找不到監控，可能已被刪除：monitorId={}", snapshot.id());
             return;
         }
+        if (formatChangedDuringRun(monitor, snapshot)) {
+            return;
+        }
         Instant now = clock.instant();
         int effectiveInterval = effectiveIntervalSeconds(monitor);
         monitor.recordFailure(now, effectiveInterval);
@@ -405,6 +412,19 @@ public class ApiMonitorStore {
     }
 
     // -------------------------------------------------------------- 共用
+
+    /**
+     * 執行期間管理者改了回應格式：這一輪是用舊格式抓的，值不能拿來跟新格式的基準比，
+     * 也不能寫進去當基準（見 {@code ApiMonitor.applyResponseFormat}）。整輪放棄，
+     * 租約到期後會用新設定重跑。
+     */
+    private static boolean formatChangedDuringRun(ApiMonitor monitor, ClaimedMonitor snapshot) {
+        if (monitor.getResponseFormat() == snapshot.responseFormat()) {
+            return false;
+        }
+        log.info("執行期間回應格式被修改，放棄這一輪結果：monitorId={}", snapshot.id());
+        return true;
+    }
 
     /**
      * 服務層生效的排程間隔下限：{@code max(監控自己的 interval_seconds,

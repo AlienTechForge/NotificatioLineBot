@@ -19,7 +19,8 @@ import java.util.List;
 public sealed interface FetchResult {
 
     /**
-     * @param body             已通過 {@link Reason#NON_JSON_CONTENT_TYPE} 與大小上限檢查的回應內容
+     * @param body             已通過 Content-Type（{@link Reason#NON_JSON_CONTENT_TYPE} /
+     *                         {@link Reason#NON_HTML_CONTENT_TYPE}）與大小上限檢查的回應內容
      * @param setCookieHeaders 原始 {@code Set-Cookie} header 值列表（未解析），見類別註解
      */
     record Success(int httpStatus, String contentType, String body, List<String> setCookieHeaders)
@@ -67,6 +68,8 @@ public sealed interface FetchResult {
         BODY_TOO_LARGE,
         /** Content-Type 不是 {@code application/json} 或 {@code +json} 結尾。 */
         NON_JSON_CONTENT_TYPE,
+        /** {@code HTML} 監控收到的 Content-Type 不是 {@code text/html} 或 {@code application/xhtml+xml}。 */
+        NON_HTML_CONTENT_TYPE,
         /** 4xx / 5xx。 */
         HTTP_ERROR,
         /** 連線被拒、連線中斷等其他 I/O 層錯誤。 */
