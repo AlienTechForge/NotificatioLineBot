@@ -52,8 +52,8 @@ POST /api/v1/notifications
 
 資料表：Flyway `V1`~`V8`，共 **15 張應用資料表**。
 
-測試與覆蓋率以 `mvn -f server/pom.xml verify` 的報告為準；原始碼有 **64 個測試類別**
-（44 個 `*Test`、20 個 `*IT`，不含共用基底），含參數化案例的實際執行數見
+測試與覆蓋率以 `mvn -f server/pom.xml verify` 的報告為準；原始碼有 **72 個測試類別**
+（48 個 `*Test`、24 個 `*IT`，不含共用基底），含參數化案例的實際執行數見
 [測試計畫](Docs/plan/08-測試計畫.md)。覆蓋率門檻：整體 80%／`auth` 95%。
 
 ---
