@@ -1,14 +1,16 @@
 # 11 — API 監控輪詢設計
 
 > 校訂日期：2026-09-21。依 2026-09-21 main 的程式碼核對；歷史方案與未實作項目另行標示。
+> 2026-12-22 補上 HTML 回應支援（V8），只重新核對相關段落。
 
-> 定時打使用者設定的 API，比對回應，**有變更才發通知**。
+> 定時打使用者設定的 API 或網頁，比對回應，**有變更才發通知**。
 >
 > 相關：[07-非同步與可靠性設計](07-非同步與可靠性設計.md)（outbox 與租約）、
 > [03-權限與認證設計](03-權限與認證設計.md)（secret 加密）、
 > [06-LINE整合設計](06-LINE整合設計.md)（月配額限制）、
 > [12-API監控易用性升級](12-API監控易用性升級.md)（匯入、樣板、站台登入狀態）、
-> [13-監控計算欄位設計](13-監控計算欄位設計.md)（`computed_fields` 計算欄位）。
+> [13-監控計算欄位設計](13-監控計算欄位設計.md)（`computed_fields` 計算欄位）、
+> [ADR-0014](adr/0014-監控支援-HTML-回應.md)（為什麼放寬「只吃 JSON」）。
 >
 > 本文描述的是**已實作**的行為；當初規劃但沒做的項目一律標 ⏳，
 > 已知缺口集中在 §14。
@@ -19,14 +21,19 @@
 
 **目標**
 
-- 後台建立「監控項目」：目標 API、間隔秒數（使用者手動配置）
-- 伺服器定時抓取、解析 JSON、與上次比對
+- 後台建立「監控項目」：目標 API 或網頁、回應格式、間隔秒數（使用者手動配置）
+- 伺服器定時抓取，依回應格式解析 JSON 或 HTML，與上次比對
 - 只有偵測到變更才發通知，訊息內容由模板組成
-- 三種比對模式：整包 / 指定欄位 / 只通知新項目
+- 三種比對模式：整包 / 指定欄位 / 只通知新項目（HTML 只支援指定欄位）
 
 **非目標**
 
-- 不做 GraphQL、SOAP、非 JSON 回應解析（v1 只吃 JSON）
+- 不做 GraphQL、SOAP；回應只支援 JSON 與 HTML，不支援 XML、RSS、純文字
+- HTML 只解析伺服器回傳的原始碼：不執行 JavaScript、不載入頁面引用的外部資源，
+  因此載入後才由前端程式填上的內容抓不到
+- HTML 不支援整包比對與新項目模式，也不支援 XPath、正規表示式選擇器與視覺化點選
+- 不解壓縮回應（gzip／br）。`ApiFetcher` 自己不送 `Accept-Encoding`，
+  從瀏覽器複製請求時若把這個 header 一起貼進來，要手動刪掉
 - 不做 webhook 反向接收（那是另一個功能）
 - 不做跨監控的關聯運算
 
@@ -41,7 +48,9 @@
 | 取件 | `next_run_at <= now()` + `FOR UPDATE SKIP LOCKED` | 抄 `DeliveryStore.claim()`。重啟不掉單、多實例不重複打 |
 | 租約 | 取件時把 `next_run_at` 推到 `now + lease` | 沿用 outbox 同款技巧，不另加 lease 欄位 |
 | 交易邊界 | 取件交易 → **放掉** → 打 API → 回寫交易 | ADR-0007 的教訓：交易跨外部 API 會把 Hikari 連線池佔滿 |
-| 解析語法 | Jackson 3 `tools.jackson.core.JsonPointer`（RFC 6901） | 零新依賴。完全委派 `JsonPointer.compile()`，**不自訂語法**；JSONPath 是留下的擴充點，⏳ 未實作 |
+| 回應格式 | 每個監控明確設定 `JSON` 或 `HTML`，預設 `JSON` | 不看 Content-Type 自動判斷：JSON API 臨時回一頁 200 的 HTML 登入頁時，應該失敗，不該被當成網頁解析 |
+| HTML 取值 | jsoup 1.24.1 的 CSS 選擇器 | 選擇器可直接從瀏覽器開發者工具複製；jsoup 容忍不合規的 HTML，沒有遞移依賴。取捨見 [ADR-0014](adr/0014-監控支援-HTML-回應.md) |
+| JSON 取值 | Jackson 3 `tools.jackson.core.JsonPointer`（RFC 6901） | 零新依賴。完全委派 `JsonPointer.compile()`，**不自訂語法**；JSONPath 是留下的擴充點，⏳ 未實作 |
 | SSRF 防護 | IP 層防護**強制**、host 白名單**選配** | 見 §5。IP 層零摩擦且擋掉致命的那幾條；白名單對單人情境多是自找麻煩 |
 | 認證 header | `SecretCipher` 加密存（AES-256-GCM，AAD = `monitor:{id}`） | 與 client secret 同一套金鑰管理，不新增機制 |
 | 併發 | claim 到的每筆各開一個 `CompletableFuture.runAsync`，跑在專屬 `monitorTaskExecutor` | 一筆卡住不拖累同一輪的其他筆；池有界（core 2 / max 4 / queue 50）＋ `CallerRunsPolicy` 形成背壓 |
@@ -50,7 +59,7 @@
 
 ---
 
-## 3. 資料模型（`V4__api_monitor.sql`）
+## 3. 資料模型（`V4__api_monitor.sql`，後續欄位見 V6、V7、V8）
 
 ### 3.1 `api_monitor`
 
@@ -111,7 +120,14 @@ CREATE TABLE api_monitor (
 CREATE INDEX idx_api_monitor_due ON api_monitor (next_run_at) WHERE enabled;
 ```
 
-`extract_rules` 格式：`[{"name": "status", "pointer": "/data/0/status"}, ...]`
+`extract_rules` 是規則陣列，形狀依回應格式而定：
+
+| 回應格式 | 範例 |
+|---|---|
+| `JSON` | `[{"name": "status", "pointer": "/data/0/status"}]` |
+| `HTML` | `[{"name": "status", "selector": "#order-status"}, {"name": "state", "selector": ".badge", "attribute": "data-state"}]` |
+
+沒用到的欄位是 `null` 或省略；V8 之前存下的 `{"name","pointer"}` 照常讀取，不需要轉換。
 `name` 限 `[A-Za-z0-9_]{1,32}`，模板用 `{{value.status}}` 引用。
 
 `last_state` 格式：`{"status": "OK", "count": "12"}`；WHOLE_BODY 的抽取值可含 null。有效的 EXTRACTED 基準只含非 null 字串，
@@ -131,9 +147,31 @@ ALTER TABLE api_monitor ADD COLUMN computed_fields JSONB NOT NULL DEFAULT '[]';
 由 `ComputedFieldEvaluator` 求值、`ComputedFieldValidator` 在存檔時驗證。
 語法與求值規則不在這裡展開，見 [13-監控計算欄位設計](13-監控計算欄位設計.md)。
 
+**V8 新增 `response_format`**（`V8__monitor_response_format.sql`）：
+
+```sql
+ALTER TABLE api_monitor ADD COLUMN response_format VARCHAR(8) NOT NULL DEFAULT 'JSON';
+ALTER TABLE api_monitor ADD CONSTRAINT api_monitor_format_chk
+    CHECK (response_format IN ('JSON', 'HTML'));
+ALTER TABLE api_monitor ADD CONSTRAINT api_monitor_html_mode_chk
+    CHECK (response_format <> 'HTML' OR compare_mode = 'EXTRACTED');
+```
+
+- 既有監控全部是 `JSON`，行為不變。欄位有常數預設值，不會重寫整張表；
+  舊版程式不認得這個欄位也能照常寫入，回退時 HTML 監控只會以
+  `NON_JSON_CONTENT_TYPE` 失敗，不會誤發變更通知。
+- **改變回應格式會清掉比對基準**（`ApiMonitor.applyResponseFormat()` 把
+  `last_fingerprint` 與 `last_state` 設為 `null`）。兩種格式取出的值沒有可比性，
+  切換後第一次成功執行只建立新基準、不通知。切回 JSON 並改用 `NEW_ITEMS` 時
+  連 `last_run_at` 一起清掉，讓那一輪走「首次執行只記錄」的路徑。
+  格式沒變的編輯不動基準。
+- 執行到一半時格式被改掉，這一輪的結果會整個丟棄（`ApiMonitorStore.formatChangedDuringRun()`）：
+  不回寫、不記 `api_monitor_run`，等租約到期後用新設定重跑。
+
 entity 端的驗證只有三條（`ApiMonitor.java`）：`method` 轉大寫後限 `GET`/`POST`、
 `interval_seconds >= 30`、`NEW_ITEMS` 必須有 `item_pointer` 與 `item_key_pointer`。
-`extract_rules` / `computed_fields` 的內容驗證都在 `AdminService` 那一層。
+`extract_rules` / `computed_fields` 的內容驗證，以及「HTML 只能搭配 `EXTRACTED`」，
+都在 `AdminService` 那一層；後者另有 DB 約束兜底。
 
 ### 3.2 `api_monitor_run`
 
@@ -156,7 +194,8 @@ CREATE INDEX idx_api_monitor_run_recent ON api_monitor_run (monitor_id, started_
 
 `error_message` 不得寫入回應內容全文，只寫分類與長度。回應可能含目標 API 的
 機敏資料，後台紀錄不是存它的地方。實作格式為 `classification` 或
-`classification: detail`（例如 `TIMEOUT: request timed out`、`PARSE_ERROR: body length=8192`），
+`classification: detail`（例如 `TIMEOUT: request timed out`、`PARSE_ERROR: body length=8192`、
+`PARSE_ERROR: selector matched nothing: status,eta; body length=8192`），
 寫入前截到 **500 字**（`ApiMonitorStore.MAX_ERROR_MESSAGE_LENGTH`）。
 
 `notification_id` 只有一欄，但一次成功執行最多可能發兩則通知（變更通知＋故障恢復通知）。
@@ -196,17 +235,20 @@ com.jason.notifyline.monitor
 │   ├── ApiMonitorRunRepository.java
 │   ├── SeenItem.java / SeenItemId.java / SeenItemRepository.java
 │   ├── CompareMode.java             enum
+│   ├── ResponseFormat.java          enum：JSON | HTML（V8）
 │   ├── RunOutcome.java              enum
-│   ├── ExtractRule.java             record(name, pointer)
+│   ├── ExtractRule.java             record(name, pointer, selector, attribute)
 │   └── ComputedField.java / ComputedStep.java / HashAlgorithm.java / HashEncoding.java
 │                                    （V6 計算欄位，見 13 號文件）
 ├── fetch/
 │   ├── OutboundUrlGuard.java        ★ 安全關鍵
 │   ├── ApiFetcher.java
+│   ├── HtmlDecoder.java             HTML 位元組 → 字串（判斷字元編碼）
 │   ├── DnsResolver.java / SystemDnsResolver.java   解析可換掉，測試才能注入假位址
 │   └── FetchResult.java             sealed: Success | Failure
 ├── parse/
 │   ├── JsonExtractor.java
+│   ├── HtmlExtractor.java           CSS 選擇器取值（jsoup）
 │   ├── ChangeDetector.java
 │   ├── ChangeResult.java            sealed: Changed | Unchanged
 │   └── MessageTemplate.java
@@ -245,7 +287,7 @@ JPA 慣例照既有：JSONB 用 `@JdbcTypeCode(SqlTypes.JSON)` + `String` 欄位
 ### 5.1 強制（無開關）
 
 檢查分屬兩個類別：**1–4 在 `OutboundUrlGuard.check()`**（送出前，對替換完成的 URL 做），
-**5–7 在 `ApiFetcher`**（送出中／收回應時）。兩邊都沒有開關可以關掉。
+**5–8 在 `ApiFetcher`**（送出中／收回應時）。兩邊都沒有開關可以關掉。
 
 1. **只允許 `https`**（大小寫不拘）。其他 scheme（含 `http`）一律
    `BlockedException("Only https URLs are permitted.")`。
@@ -278,15 +320,33 @@ JPA 慣例照既有：JSONB 用 `@JdbcTypeCode(SqlTypes.JSON)` + `String` 欄位
 6. **逾時**：connect 5s、read 10s（可設定）。JDK 的 `HttpClient` 沒有獨立的讀取逾時，
    `read-timeout` 是掛在 `HttpRequest.timeout()` 上、涵蓋**整個請求—回應週期**的值。
 7. **回應大小上限 1 MB**，**邊讀邊擋**（每 8 KB 一段累加，超過立刻中斷並丟出不攜帶任何
-   回應內容的內部例外 → `BODY_TOO_LARGE`），不是整包讀完再判斷。
-8. **Content-Type 必須是 JSON**：取第一個 `Content-Type`、切 `;` 取 media type、trim、
-   轉小寫後必須等於 `application/json` 或以 `+json` 結尾（如 `application/vnd.api+json`），
-   否則 `NON_JSON_CONTENT_TYPE`。
+   回應內容的內部例外 → `BODY_TOO_LARGE`），不是整包讀完再判斷。上限算的是原始位元組，
+   HTML 也一樣，先過上限才解碼。
+8. **Content-Type 必須符合監控設定的回應格式**：取第一個 `Content-Type`、切 `;` 取
+   media type、trim、轉小寫後比對。
+
+   | 回應格式 | 接受 | 不符時 |
+   |---|---|---|
+   | `JSON` | `application/json`，或以 `+json` 結尾（如 `application/vnd.api+json`） | `NON_JSON_CONTENT_TYPE` |
+   | `HTML` | `text/html`、`application/xhtml+xml` | `NON_HTML_CONTENT_TYPE` |
+
+   沒有 `Content-Type` 一律視為不符。兩種格式與狀態碼的檢查順序不同：HTML **先看狀態碼**，
+   `>= 400` 直接回 `HTTP_ERROR`，因為錯誤頁常是純文字或根本沒有 Content-Type，
+   先看格式會把真正的原因蓋掉；JSON 維持原本「先看格式、讀完 body 再看狀態碼」的順序。
+
+**HTML 的字元編碼**由 `HtmlDecoder` 判斷，依序採用第一個可用的：BOM →
+`Content-Type` 的 `charset` → 前 8192 bytes 內的 `<meta charset>` 或
+`<meta http-equiv="Content-Type">` → UTF-8。不認得或不合法的編碼名稱直接跳過，
+不會讓整輪失敗。JSON 一律以 UTF-8 解碼。
+
+> **jsoup 只能用來解析已經抓回來的字串。** 它同一個 jar 裡附有自己的連線 API
+> （`Jsoup.connect()` 等），走那條路會跟隨 redirect，也完全繞過本節 1–8。
+> 所有連線都必須經過 `OutboundUrlGuard` 與 `ApiFetcher`。
 
 失敗一律轉成 `FetchResult.Failure(reason, detail, httpStatus, setCookieHeaders)`，
-`Reason` 共七個：`BLOCKED_URL`（保留給呼叫端正規化，`ApiFetcher` 自己不產生）、
+`Reason` 共八個：`BLOCKED_URL`（保留給呼叫端正規化，`ApiFetcher` 自己不產生）、
 `REDIRECT_NOT_ALLOWED`、`TIMEOUT`、`BODY_TOO_LARGE`、`NON_JSON_CONTENT_TYPE`、
-`HTTP_ERROR`、`NETWORK_ERROR`。`detail` 一律不含回應內容全文
+`NON_HTML_CONTENT_TYPE`、`HTTP_ERROR`、`NETWORK_ERROR`。`detail` 一律不含回應內容全文
 （`NETWORK_ERROR` 只放例外類別名稱，細節僅寫 `log.debug`）。
 
 `ApiFetcher` 對 header **原樣送出、不正規化、不去重、不過濾**，解密與組裝是呼叫端的職責；
@@ -315,6 +375,9 @@ v1 不做，理由是 §5.1 已擋掉絕大多數實際可利用的路徑，而�
 
 ## 6. 解析、比對、組內容
 
+取值依監控的回應格式二選一：`JSON` 走 §6.1 的 `JsonExtractor`，`HTML` 走 §6.4 的
+`HtmlExtractor`。取出來之後的比對、指紋與訊息模板是同一套。
+
 ### 6.1 `JsonExtractor`
 
 以 Jackson 3 的 `tools.jackson.core.JsonPointer` 取值，語法即 RFC 6901，
@@ -342,13 +405,17 @@ RFC 6901 的 `~0`（`~`）／`~1`（`/`）跳脫由 Jackson 原生支援，但 r
 | 模式 | 比對基準 | 指紋 |
 |---|---|---|
 | `WHOLE_BODY` | 整個回應 body | `SHA-256(body)`（原始 bytes，不先解析） |
-| `EXTRACTED` | 所有 `extract_rules` 取出的值 | 值放進 `TreeMap`（依 name 排序）→ JSON 序列化 → `SHA-256` |
+| `EXTRACTED`（HTML 只支援這個） | 所有 `extract_rules` 取出的值 | 值放進 `TreeMap`（依 name 排序）→ JSON 序列化 → `SHA-256` |
 | `NEW_ITEMS` | 不用指紋（恆 `null`），比對 `seen_item` 表 | — |
 
 `EXTRACTED` 用 **JSON 序列化**避免名稱、分隔符與值產生歧義；空字串是有效值。
 任一規則取不到值或是 JSON null，該輪為 PARSE_ERROR，保留上一個有效指紋／狀態，
 不發內容變更通知；仍可能按 notifyOnFailure 的門檻發故障通知。舊基準若缺少目前規則的值，
 第一個完整回應會安靜重建基準，不補發恢復變更。用 TreeMap 確保調整規則順序不觸發假變更。
+
+HTML 監控由 `ApiMonitorRunner`（試跑是 `ApiMonitorTestRunner`）先用 `HtmlExtractor` 取值，
+再交給 `ChangeDetector.detectExtracted()`。它與 JSON 的 `detectByFingerprint()` 共用同一段
+基準比較與指紋演算法，上面的規則全部適用；`ChangeDetector` 本身不認得回應格式。
 
 `WHOLE_BODY` **只有在 `extract_rules` 非空時才解析 JSON** —— 沒填規則時，
 目標回傳的即使不是合法 JSON（但 Content-Type 標了 JSON），指紋比對照樣能運作。
@@ -406,6 +473,29 @@ RFC 6901 的 `~0`（`~`）／`~1`（`/`）跳脫由 Jackson 原生支援，但 r
 > `NotificationService.submit()` 就會經過 `UriHostValidator`，
 > 第三方 API 回傳的釣魚連結會被擋下。**因此絕不可繞過 `submit()` 直接發送。**
 
+### 6.4 `HtmlExtractor`
+
+以 jsoup 解析已解碼的 HTML，每條規則用一個 CSS 選擇器取值。
+
+| 情況 | 結果 |
+|---|---|
+| 沒填 `attribute` | **文件順序第一個**符合元素的文字，含子孫元素；連續空白（含 `&nbsp;`）收斂成一個空格並去頭尾。`<script>`、`<style>` 的內容不算文字 |
+| 有填 `attribute` | 該元素的屬性值，去頭尾空白；屬性名不分大小寫。`href` 等網址照原文回傳，不補成絕對網址 |
+| 元素存在但文字或屬性值是空的 | `""`，合法值 |
+| 沒有元素符合，或第一個符合的元素沒有該屬性 | `null` → 整輪 `PARSE_ERROR` |
+
+任一規則取不到值，執行紀錄寫
+`PARSE_ERROR: selector matched nothing: <規則名稱,規則名稱,…>; body length=<字元數>`，
+只有名稱與長度，不含網頁內容。基準保留不動。
+**登入過期時很多網站會回 200 的登入頁，選擇器自然找不到東西，看到的就是這個錯誤。**
+
+選擇器在存檔、試跑與執行時都過同一個 `HtmlExtractor.compile()`，下列一律回 `VALIDATION_ERROR`：
+空白、超過 500 字、語法錯誤，以及**所有會執行正規表示式的寫法**
+（`:matches()` 系列與 `[attr~=regex]`）。正規表示式遇上刻意構造的網頁會回溯到卡死執行緒，
+而網頁內容不受我們控制。要用文字篩選請改用 `:contains()`。
+
+符合元素數（`matchCounts`）只在試跑時回傳，用來提醒「選擇器太寬、其實對到好幾個元素」。
+
 ---
 
 ## 7. 執行流程與交易邊界
@@ -433,12 +523,14 @@ ApiMonitorScheduler.poll()  @Scheduled(fixedDelayString = app.monitor.poll-inter
        │       → SiteSessionService.attachCookies(host, headers)（失敗只 WARN）
        │       → ApiFetcher.fetch(...)
        │       → SiteSessionService.mergeSetCookies(...)（成功失敗都做）
-       │       → ChangeDetector（NEW_ITEMS / 指紋兩條路）    失敗 → PARSE_ERROR
+       │       → JSON：ChangeDetector（NEW_ITEMS / 指紋兩條路）失敗 → PARSE_ERROR
+       │         HTML：HtmlExtractor → ChangeDetector.detectExtracted  缺值 → PARSE_ERROR
        │       → Changed 才 MessageTemplate.render(...) 組訊息
        │     結果一律收斂成 RunAttempt.Success / RunAttempt.Failure
        │     awaitAll 逾時 = (connect + read) × 取件筆數 + 10s；逾時不拋、只 log.warn
        │
        └─ [交易 2] store.recordSuccess(...) / store.recordFailure(...)
+             回應格式在執行期間被改掉 → 丟棄這一輪，什麼都不寫（§3.1）
              更新 fingerprint / last_state / seen_item / 計數器
              next_run_at = now + effectiveInterval（失敗則退避，§8）
              寫 api_monitor_run
@@ -564,9 +656,25 @@ compact constructor 對每個 `null` 或非正值套用預設值，所以 yml �
 （要看值必須另外呼叫 `GET /monitors/{id}/headers`）。
 編輯時 header 欄位留空 = 不變更，有填 = 覆寫。
 
+**回應格式**：建立、更新與試跑的 body 可帶 `responseFormat`（`"JSON"` 或 `"HTML"`），
+省略或 `null` 等於 `"JSON"`，其他值回 400；列表摘要一律帶出這個欄位。
+注意 `PUT` 也是「省略 = `JSON`」而不是「不變更」：更新 HTML 監控時要明確帶上。
+
+| | `JSON` | `HTML` |
+|---|---|---|
+| `compareMode` | 三種皆可 | 只能 `EXTRACTED`，且至少一條規則 |
+| `extractRules[]` | `name`、`pointer`；帶 `selector`／`attribute` 回 400 | `name`、`selector`、選填 `attribute`；帶 `pointer` 回 400 |
+| `attribute` 格式 | — | `[A-Za-z_:][A-Za-z0-9_.:-]{0,63}` |
+
 試跑（`ApiMonitorTestRunner`）走的是**跟排程完全相同**的 `OutboundUrlGuard` 檢查 ——
-否則它就是一個繞過所有防護的 SSRF 入口。試跑成功時回應會帶目標 API 的原始回應內容
-（給後台畫成可展開的欄位選取樹），這正是它必須 `no-store` 的原因。
+否則它就是一個繞過所有防護的 SSRF 入口。試跑成功時回應會帶目標的原始回應內容
+（最多 256 KB；JSON 用來畫成可展開的欄位選取樹，HTML 只以純文字顯示），
+這正是它必須 `no-store` 的原因。
+
+HTML 試跑另外回 `selectorMatchCounts`（規則名稱 → 符合元素數；JSON 恆為 `{}`）。
+**HTML 取值失敗（`PARSE_ERROR`）時仍會帶 `httpStatus`、`body` 與這份計數**，
+否則使用者看不出是選擇器寫錯還是拿到了登入頁；JSON 的 `PARSE_ERROR` 不帶 body。
+計數算的是元素，所以「元素存在、但沒有指定的屬性」會是計數非 0 卻仍失敗。
 
 站台登入狀態（cookie jar）另有 `/sessions` 系列端點，見 12 號文件。
 
@@ -582,7 +690,11 @@ compact constructor 對每個 `null` 或非正值套用預設值，所以 yml �
 - 列表：名稱、目標 host、間隔、模式、狀態（正常／失敗 N 次／停用）、最後執行、操作
 - 編輯抽屜（沿用現有 `<dialog>` 抽屜樣式）
 - **「立即測試」是關鍵 UX**：顯示抓到的值與算出來的訊息，不發送。
-  沒有這個，設 JsonPointer 等於盲猜
+  沒有這個，設 JsonPointer 或 CSS 選擇器等於盲猜
+- **回應格式**下拉選單：`JSON（API）`（預設）／`HTML（網頁）`。選 HTML 時比對模式固定為
+  「指定欄位」，規則列改成「CSS 選擇器＋屬性（選填）」，欄位選取樹、插入按鈕與
+  「再抓一次比對」都不出現。測試結果逐條列出取到的值與符合元素數，空字串顯示
+  `（空字串）`，0 個符合會特別標示，網頁原始碼以純文字呈現
 - 全部 DOM 寫入走 `textContent`，不用 `innerHTML`（照 `app.js` 既有慣例）
 
 ---
@@ -595,7 +707,10 @@ compact constructor 對每個 `null` 或非正值套用預設值，所以 yml �
 |---|---|
 | `OutboundUrlGuard` | §5.1 每個封鎖範圍各一；IPv4-mapped `::ffff:10.0.0.1`；多筆 A 記錄其一為內網；http 拒絕；白名單 `evil-example.com` vs `example.com`；IDN 同形字。位址用假的 `DnsResolver` 注入，不打真 DNS |
 | `JsonExtractor` | 純量／物件／陣列／取不到／深層巢狀／索引越界／JSON `null`／空 pointer／無前導 `/` 的畸形寫法（`~0`／`~1` 跳脫 ⏳ 尚無測試） |
-| `ChangeDetector` | 三種模式 × (首次／無變更／有變更)；`EXTRACTED` 欄位順序不影響指紋；`NEW_ITEMS` 的 `item_pointer` 不是陣列、元素取不到 key、>200 字元 key 取 SHA-256 |
+| `HtmlDecoder` | BOM／header／meta／預設 UTF-8 的優先順序；Big5 等非 UTF-8 編碼；不認得的編碼名稱要跳過而不是拋錯 |
+| `HtmlExtractor` | 文字正規化（含 `&nbsp;`、子孫元素）；屬性；多個符合取第一個；取不到／空字串；符合元素數；不合規 HTML；script 內容不算文字；選擇器驗證（空白、過長、語法錯、`:matches` 系列、`~=`、用跳脫字元偽裝） |
+| `ApiFetcher` | 兩種格式各自的 Content-Type 接受與拒絕；HTML 的 4xx／5xx 先於格式檢查；JSON 既有順序不變 |
+| `ChangeDetector` | 三種模式 × (首次／無變更／有變更)；`detectExtracted` 與 JSON 的 `EXTRACTED` 指紋一致；`EXTRACTED` 欄位順序不影響指紋；`NEW_ITEMS` 的 `item_pointer` 不是陣列、元素取不到 key、>200 字元 key 取 SHA-256 |
 | `MessageTemplate` | 各佔位符；未知佔位符；null 值；控制字元；超長截斷 |
 | 防洗版 | 冷卻中不更新 fingerprint；每日上限歸零；退避倍數；失敗只通知一次 |
 
@@ -605,6 +720,10 @@ compact constructor 對每個 `null` 或非正值套用預設值，所以 yml �
 - `claim()` 併發：兩個工作者不會取到同一筆
 - 端到端：值變更 → 產生 `notification` 列且 `api_monitor_run.outcome = CHANGED`
 - 首次執行不通知
+- HTML 端到端：首次只建基準 → 選取範圍外的內容變了不通知 → 選取的值變了才通知
+- HTML 選擇器落空：`FAILED` 且保留基準；`error_message` 與 log 不含網頁內容；恢復後值沒變就不通知
+- 切換回應格式：清掉基準、下一次成功不通知；沒切換的編輯不動基準
+- V8 的兩條 CHECK 擋得住不合法的列；既有列落在 `JSON`
 - 試跑不寫監控基準／run／seen-item 或通知；但會連線目標，站台登入可寫 token 快取及失敗停用狀態
 
 **覆蓋率** 維持 80%+（JaCoCo 既有門檻）。
@@ -640,7 +759,7 @@ W1–W4 已完成。之後另有兩個波次不在本文範圍：
 ### 14.1 效能與擴展性
 
 - **`ApiMonitorStore.loadSeenKeys()` 對 `api_monitor_seen_item` 做全表 `findAll()`
-  再在記憶體 filter `monitorId`**（`ApiMonitorStore.java:202-214`）。
+  再在記憶體 filter `monitorId`**（`ApiMonitorStore.java:206-218`）。
   程式碼註解說明這是「W3 不可修改 domain repository」的波次限制加上規模假設，
   但實際後果是：**每次 claim、每一筆 `NEW_ITEMS` 監控都會做一次全表掃描**。
   監控數或項目數長大以後這是第一個會痛的地方。修法是加一個
@@ -662,7 +781,7 @@ W1–W4 已完成。之後另有兩個波次不在本文範圍：
 ### 14.3 例外處理縫隙
 
 - **`ApiFetcher.fetch()` 的 `buildRequest(request)` 寫在 `try` 區塊外**
-  （`ApiFetcher.java:67-68`）。JDK 的 `HttpRequest.Builder.header()` 遇到受限的
+  （`ApiFetcher.java:69`）。JDK 的 `HttpRequest.Builder.header()` 遇到受限的
   header 名稱會丟 `IllegalArgumentException`，這個例外**不會**被轉成
   `FetchResult.Failure`，會一路穿過 `ApiMonitorRunner.execute()`（沒有對應 catch）
   掉進 `process()` 的 catch-all。後果是：
@@ -678,7 +797,7 @@ W1–W4 已完成。之後另有兩個波次不在本文範圍：
 
 ### 14.4 規劃了但沒做 ⏳
 
-- **JSONPath**：§2 說「留擴充點，日後可加」，目前只有 RFC 6901 JsonPointer。
+- **JSONPath**：§2 說「留擴充點，日後可加」，JSON 目前只有 RFC 6901 JsonPointer。
 - **多實例排程協調（ShedLock）**：見 §14.1。
 - **DNS pinning 的 socket factory**：見 §5.3。
 
@@ -705,7 +824,7 @@ W1–W4 已完成。之後另有兩個波次不在本文範圍：
 - `api_monitor.login_id` 引用 `monitor_login`，刪除登入時設 null，不刪監控。
 - 正式輪詢與立即測試都支援 loginId：請求模板渲染後注入 token，大小寫不敏感地取代同名 header，避免疊兩份 Authorization。
 - 登入後遇目標 401 可使快取失效並重新登入、重試一次；登入失敗分類與停用見 [15](15-監控站台登入設計.md)。
-- 編輯監控會把 next_run_at 移到目前時間，重設失敗計数、故障通知旗標與比對基準，最早由下一輪排程取走；不會清除當日通知計數或冷卻紀錄。
+- 編輯正在退避（連續失敗次數大於 0）的監控，會把 next_run_at 移到目前時間，重設失敗計數與故障通知旗標，最早由下一輪排程取走；沒有失敗時維持原排程。比對基準只有在回應格式改變時才清除（§3.1），其他編輯不動。不會清除當日通知計數或冷卻紀錄。
 - ClaimedMonitor／MonitorTestOutcome／ApiMonitor 的狀態快照能保留 null 且不可變；EXTRACTED 的非 null 驗證發生在比對層，不應以 Map.copyOf 把可表示的資料變成例外。
 
 以上由現有監控與登入的單元／整合測試涵蓋，不代表此工作已連線真實第三方站台驗證。

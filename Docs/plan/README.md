@@ -35,7 +35,7 @@ POST /api/v1/notifications
 |---|---|---|
 | 實作範圍 | 對外 API、LINE 派送、管理後台、API 監控子系統均已落地；金鑰自助發放與稽核紀錄**尚未實作** | 見下方「目前實作狀態」 |
 | 後端 | Java 25 + Spring Boot 4.1.3 + Maven | Java 25 是目前的 LTS，不跟非 LTS 的 26／27；LINE Bot SDK 10.2.0 即建構於 SB 4.1 |
-| 資料庫 | PostgreSQL 18（`postgres:18-alpine`），Flyway `V1`~`V7`、共 15 張應用資料表 | [ADR-0001](adr/0001-採用-PostgreSQL-而非-SQLite.md) |
+| 資料庫 | PostgreSQL 18（`postgres:18-alpine`），Flyway `V1`~`V8`、共 15 張應用資料表 | [ADR-0001](adr/0001-採用-PostgreSQL-而非-SQLite.md) |
 | 對外認證 | HMAC-SHA256，Client ID / Secret | 依 SPEC；secret 加密儲存見 [ADR-0002](adr/0002-client-secret-加密儲存而非雜湊.md) |
 | 後台認證 | 帳密 form login + session + CSRF | [ADR-0011](adr/0011-管理介面採帳密登入.md)，取代 [ADR-0009](adr/0009-Admin-認證採-LINE-Login.md) 的 LINE Login |
 | 權限 | Client 綁 LINE user + scope 集合 | [ADR-0004](adr/0004-權限採-scope-集合而非固定角色.md) |

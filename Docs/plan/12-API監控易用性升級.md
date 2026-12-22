@@ -488,6 +488,10 @@ DTO、不進任何 log。**
 
 ### 4.2 欄位選取器（取代手打 JsonPointer）
 
+> **只適用回應格式為 JSON 的監控。** HTML 監控沒有選取樹、插入按鈕，也沒有 §4.3 的
+> 「再抓一次比對」：CSS 選擇器要自己填（可從瀏覽器開發者工具複製），再用「立即測試」
+> 看每條規則取到的值與符合元素數。見 [11](11-API監控輪詢設計.md) §6.4、§11。
+
 按「立即測試」抓一次 → 把回應 JSON 渲染成可展開的樹 → **點任一節點就把它的
 JsonPointer 插入解析規則**，並自動用最後一段路徑當欄位名（可改）。
 
@@ -507,6 +511,8 @@ JsonPointer 插入解析規則**，並自動用最後一段路徑當欄位名（
 - body 上限 **256 KB**（UTF-8 位元組），超過就截斷並回 `bodyTruncated` / `bodyOriginalLength`。
   截斷點可能切在多位元組字元中間（會變 U+FFFD，不拋例外）。
   **截斷只影響回給瀏覽器的那份 body**；`values` / `items` / `renderedMessage` 一律用完整 body 算。
+- HTML 監控取值失敗時（`MonitorTestOutcome.ParseFailed`）同樣會帶 body，規則與上面相同；
+  JSON 的解析失敗不帶。
 - ⚠️ `NEW_ITEMS` 模式下 `itemPointer` 或 `itemKeyPointer` 空白時，**刻意回空的項目預覽但仍帶
   body**——不然使用者要先填 pointer 才能看到樹、要先看到樹才知道 pointer 怎麼填，picker
   流程會卡死。

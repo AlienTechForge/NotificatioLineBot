@@ -50,7 +50,7 @@ POST /api/v1/notifications
   **稽核（`audit_log` 建了表但零讀寫）、自訂指標（一個都沒有）、資料保留期清理排程（方法寫好了但沒人呼叫）
   都還沒接線**。`/actuator/prometheus` 目前也被 `SecurityConfig` 擋在外面。
 
-資料表：Flyway `V1`~`V7`，共 **15 張應用資料表**。
+資料表：Flyway `V1`~`V8`，共 **15 張應用資料表**。
 
 測試與覆蓋率以 `mvn -f server/pom.xml verify` 的報告為準；原始碼有 **64 個測試類別**
 （44 個 `*Test`、20 個 `*IT`，不含共用基底），含參數化案例的實際執行數見
@@ -61,11 +61,13 @@ POST /api/v1/notifications
 ## API 監控
 
 原本的規劃只有「別人打 API 進來、我幫你發通知」。實際做下去多長出一整套反向的東西：
-**服務自己定時去打別人的 API，發現變化就發 LINE 通知**，程式位於 `monitor/`。
+**服務自己定時去打別人的 API 或網頁，發現變化就發 LINE 通知**，程式位於 `monitor/`。
 
-流程是：排程 claim 一筆監控 → 抓取（**只允許 https、不跟隨轉址**）→ 用 JSON path 取值
+流程是：排程 claim 一筆監控 → 抓取（**只允許 https、不跟隨轉址**）→ 取值（JSON 用 JsonPointer，HTML 用 CSS 選擇器）
 → 比對（EXTRACTED 缺值／null 視為失敗，保留上次基準）→ 套訊息模板 → 走同一條派送管線送出 → 結果寫進 `api_monitor_run`。
 
+- **兩種回應格式**：`JSON`（預設）與 `HTML`，由使用者明確指定。HTML 只讀伺服器回傳的原始碼、
+  不執行 JavaScript，而且只支援 `EXTRACTED`
 - **三種比對模式**：`WHOLE_BODY`（整包 body）、`EXTRACTED`（取出的值）、
   `NEW_ITEMS`（清單新增項，用 `api_monitor_seen_item` 去重）
 - **設定用貼的**：可以直接貼瀏覽器複製的 `curl` 指令或 `fetch` 程式碼，也支援 JSON bundle 匯入
