@@ -70,7 +70,7 @@ cookie jar、監控密鑰及 Cognito 密碼／token 使用 AES-256-GCM 加密。
 
 ## 9. 部署與尚未完成項目
 
-公開 repo 不含且停用 GitHub Actions。私人 Operations repo 每 10 分鐘偵測公開 `main`，
+公開 repo 不含且停用 GitHub Actions。私人 Operations repo 定期偵測公開 `main`，
 有新 SHA 時由 GitHub-hosted runner 測試、建置並推送私人 GHCR，再由 self-hosted runner 在部署主機執行 Compose。
 不使用 SSH deploy。正式網址由部署者配置，文件一律以 `notify.example.com` 示範。
 

@@ -6,18 +6,17 @@
 
 ## 1. 部署架構
 
-公開 `AlienTechForge/NotificatioLineBot` 維持 public，但 Actions 已停用。私人 Operations repo 每
-10 分鐘檢查公開 `main`：
+公開 `AlienTechForge/NotificatioLineBot` 維持 public，但 Actions 已停用。私人 Operations repo 檢查公開 `main`：
 
 ```text
 公開 main 新 SHA
   → 私人 workflow 在 GitHub-hosted runner 執行 mvn verify
   → 建立私人 GHCR image（sha-<12碼SHA>）
   → Alien-Server self-hosted runner 執行 Compose
-  → 健康檢查成功後記錄 .public-source-sha
+  → 驗證成功後記錄 .public-source-sha；失敗則還原並開 issue
 ```
 
-無 SSH deploy，也不需要對外開放 22 port。排程可能延遲；需要立即部署時，到私人 repo 手動執行
+無 SSH deploy，也不需要對外開放 22 port。排程的實際間隔可達數小時；要在幾分鐘內自動部署，需安裝主機端觸發（[ADR-0016](../Docs/plan/adr/0016-主機端觸發部署.md)）。需要立即部署時，到私人 repo 手動執行
 `Sync public main and deploy`。勾選 `force` 可重新測試、建置與部署相同 SHA。
 
 詳細決策見 [ADR-0013](../Docs/plan/adr/0013-公開原始碼與私人維運分離.md)。
@@ -70,11 +69,15 @@ repository variable `DEPLOY_PATH`。檔案權限必須是 `600`。
 ghcr.io/alientechforge/notificationlinebot-operations:sha-<公開SHA前12碼>
 ```
 
-部署會把 `docker/docker-compose.prod.yml` 複製為 `$DEPLOY_PATH/docker-compose.yml`，記錄目前
-`notifyline-app` image，登入私人 GHCR，拉取確切 SHA image 後執行 `docker compose up -d`。
+部署登入私人 GHCR 並先拉取確切 SHA 的 image，拉不到就不動正式環境。接著把
+`docker/docker-compose.prod.yml` 複製為 `$DEPLOY_PATH/docker-compose.yml`，再執行 `docker compose up -d`。
 
-健康檢查最多 90 次、每次間隔 2 秒。若新容器在 180 秒內沒有回傳 `{"status":"UP"}`，workflow
-以先前 image 執行回滾。回滾不還原資料庫 migration；新 schema 若與舊應用不相容，仍需向前修復。
+最多等 90 次、每次間隔 2 秒，直到三個條件同時成立：健康端點回 `{"status":"UP"}`、容器 `healthy`、
+執行中的 image 等於目標。逾時就把 compose 與 image 一起還原，並用同樣的條件再驗證一次。回滾不還原
+資料庫 migration；新 schema 若與舊應用不相容，仍需向前修復。
+
+換過容器後才失敗的 SHA 記在 `$DEPLOY_PATH/.failed-source-sha`，不會自動重試；公開 `main` 前進後自動恢復，
+要重試同一版就手動執行並勾選 `force`。
 
 成功後才將完整公開 SHA 寫入 `$DEPLOY_PATH/.public-source-sha`，下一輪排程用它判斷是否有新版本。
 

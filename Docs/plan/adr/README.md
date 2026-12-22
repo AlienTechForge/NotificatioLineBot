@@ -25,6 +25,7 @@
 | [0013](0013-公開原始碼與私人維運分離.md) | 公開原始碼與私人 Operations／Actions 分離 | Accepted |
 | [0014](0014-監控支援-HTML-回應.md) | 監控支援 HTML 回應（引入 jsoup，放寬「只吃 JSON」） | Accepted |
 | [0015](0015-後台以隔離預覽框顯示第三方-HTML.md) | 後台以隔離預覽框顯示第三方 HTML（點選取值；sandbox＋CSP＋清理） | Accepted |
+| [0016](0016-主機端觸發部署.md) | 主機端比對公開 `main` 並觸發部署；合併前檢查改用手動 workflow | Accepted |
 
 ## 格式
 
