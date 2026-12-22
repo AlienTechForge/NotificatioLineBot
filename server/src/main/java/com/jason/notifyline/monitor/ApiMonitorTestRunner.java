@@ -3,6 +3,7 @@ package com.jason.notifyline.monitor;
 import com.jason.notifyline.common.ApiException;
 import com.jason.notifyline.monitor.domain.CompareMode;
 import com.jason.notifyline.monitor.domain.ExtractRule;
+import com.jason.notifyline.monitor.domain.ResponseFormat;
 import com.jason.notifyline.monitor.fetch.ApiFetcher;
 import com.jason.notifyline.monitor.fetch.FetchResult;
 import com.jason.notifyline.monitor.fetch.OutboundUrlGuard;
@@ -11,6 +12,7 @@ import com.jason.notifyline.monitor.login.ResolvedLoginHeader;
 import com.jason.notifyline.monitor.login.SiteLoginService;
 import com.jason.notifyline.monitor.parse.ChangeDetector;
 import com.jason.notifyline.monitor.parse.ChangeResult;
+import com.jason.notifyline.monitor.parse.HtmlExtractor;
 import com.jason.notifyline.monitor.parse.MessageTemplate;
 import com.jason.notifyline.monitor.session.SiteSessionService;
 import org.slf4j.Logger;
@@ -170,7 +172,7 @@ public class ApiMonitorTestRunner {
         }
 
         FetchResult fetchResult = fetcher.fetch(new ApiFetcher.FetchRequest(
-                config.uri(), config.method(), config.requestBody(), headersWithLogin));
+                config.uri(), config.method(), config.requestBody(), headersWithLogin, config.responseFormat()));
         if (fetchResult instanceof FetchResult.Failure failure) {
             return new MonitorTestOutcome.FetchFailed(
                     failure.reason().name(), failure.detail(), failure.httpStatus());
@@ -178,6 +180,9 @@ public class ApiMonitorTestRunner {
         FetchResult.Success success = (FetchResult.Success) fetchResult;
 
         try {
+            if (config.responseFormat() == ResponseFormat.HTML) {
+                return previewHtml(config, success);
+            }
             return config.compareMode() == CompareMode.NEW_ITEMS
                     ? previewNewItems(config, success)
                     : previewFingerprintMode(config, success);
@@ -186,6 +191,24 @@ public class ApiMonitorTestRunner {
             // Jackson 的解析例外訊息常夾帶原始 JSON 片段，那就是目標 API 的回應內容。
             return new MonitorTestOutcome.ParseFailed("body length=" + success.body().length());
         }
+    }
+
+    /**
+     * {@code HTML} 監控的試跑。有規則沒選到東西時仍帶著 body 與每條規則的符合數——
+     * 少了這些，使用者沒有任何線索可以修正選擇器。
+     */
+    private MonitorTestOutcome previewHtml(TestConfig config, FetchResult.Success success) {
+        HtmlExtractor.Extraction extraction = HtmlExtractor.extract(success.body(), config.extractRules());
+        BoundedBody body = boundBody(success.body());
+        if (!extraction.complete()) {
+            return new MonitorTestOutcome.ParseFailed(extraction.failureDetail(), success.httpStatus(),
+                    body.text(), body.truncated(), body.originalLength(), extraction.matchCounts());
+        }
+        String message = messageTemplate.render(config.messageTemplate(), new MessageTemplate.RenderContext(
+                config.name(), extraction.values(), Map.of(), Map.of()));
+        return new MonitorTestOutcome.Success(success.httpStatus(), extraction.values(), List.of(), message,
+                body.text(), body.truncated(), body.originalLength(), config.computedValues(),
+                extraction.matchCounts());
     }
 
     private MonitorTestOutcome.Success previewFingerprintMode(TestConfig config, FetchResult.Success success) {
@@ -284,6 +307,7 @@ public class ApiMonitorTestRunner {
      * @param loginId        表單上選的站台登入；{@code null} 代表不需要登入。試跑必須跟排程
      *                       用同一組設定，否則預覽的就不是排程實際會打出去的請求——見類別
      *                       註解「站台登入（W16）」
+     * @param responseFormat 預期的回應格式；{@code null} 視為 {@code JSON}
      */
     public record TestConfig(
             String name,
@@ -297,12 +321,14 @@ public class ApiMonitorTestRunner {
             String itemKeyPointer,
             String messageTemplate,
             Map<String, String> computedValues,
-            Long loginId) {
+            Long loginId,
+            ResponseFormat responseFormat) {
 
         public TestConfig {
             headers = headers == null ? Map.of() : Map.copyOf(headers);
             extractRules = extractRules == null ? List.of() : List.copyOf(extractRules);
             computedValues = computedValues == null ? Map.of() : Map.copyOf(computedValues);
+            responseFormat = responseFormat == null ? ResponseFormat.JSON : responseFormat;
         }
 
         /** 不涉及站台登入的呼叫端的簡便建構子：{@code loginId} 預設 {@code null}。 */
@@ -310,7 +336,7 @@ public class ApiMonitorTestRunner {
                           CompareMode compareMode, List<ExtractRule> extractRules, String itemPointer,
                           String itemKeyPointer, String messageTemplate, Map<String, String> computedValues) {
             this(name, uri, method, requestBody, headers, compareMode, extractRules, itemPointer, itemKeyPointer,
-                    messageTemplate, computedValues, null);
+                    messageTemplate, computedValues, null, ResponseFormat.JSON);
         }
 
         /** 舊有呼叫端（不涉及計算欄位的既有測試）的簡便建構子：{@code computedValues} 預設空。 */
@@ -318,7 +344,7 @@ public class ApiMonitorTestRunner {
                           CompareMode compareMode, List<ExtractRule> extractRules, String itemPointer,
                           String itemKeyPointer, String messageTemplate) {
             this(name, uri, method, requestBody, headers, compareMode, extractRules, itemPointer, itemKeyPointer,
-                    messageTemplate, Map.of(), null);
+                    messageTemplate, Map.of(), null, ResponseFormat.JSON);
         }
     }
 }

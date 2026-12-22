@@ -11,6 +11,7 @@ import com.jason.notifyline.monitor.domain.ApiMonitorRun;
 import com.jason.notifyline.monitor.domain.CompareMode;
 import com.jason.notifyline.monitor.domain.ComputedField;
 import com.jason.notifyline.monitor.domain.ExtractRule;
+import com.jason.notifyline.monitor.domain.ResponseFormat;
 import com.jason.notifyline.monitor.login.LoginType;
 import com.jason.notifyline.monitor.session.SiteSession;
 import com.jason.notifyline.notification.api.NotificationDetail;
@@ -433,7 +434,9 @@ public final class AdminDto {
 
             /* W16：站台登入。loginName 只為了讓列表不必再查一次，null = 這個監控不需要登入。 */
             Long loginId,
-            String loginName) {
+            String loginName,
+
+            ResponseFormat responseFormat) {
 
         public static MonitorSummary from(ApiMonitor m, String clientId, String clientName,
                                           List<ExtractRule> extractRules, List<String> headerNames,
@@ -446,7 +449,7 @@ public final class AdminDto {
                     m.getItemKeyPointer(), computedFields, m.getMessageTemplate(), m.isNotifyOnFailure(),
                     m.getCooldownSeconds(), m.getMaxNotificationsPerDay(), m.getConsecutiveFailures(),
                     m.isFailureNotified(), m.getLastRunAt(), m.getNextRunAt(), m.getCreatedAt(),
-                    m.getLoginId(), loginName);
+                    m.getLoginId(), loginName, m.getResponseFormat());
         }
 
         /** 列表要顯示的是目標 host，不是完整網址（可能帶查詢字串）。解析不出來就顯示 null，前端自行代換。 */
@@ -514,7 +517,14 @@ public final class AdminDto {
             Integer maxNotificationsPerDay,
 
             /* W16：要用哪一組站台登入。null = 不需要登入。 */
-            Long loginId) {
+            Long loginId,
+
+            /* 回應格式。null（省略）= JSON，匯入與既有呼叫端不必改。 */
+            ResponseFormat responseFormat) {
+
+        public CreateMonitorRequest {
+            responseFormat = responseFormat == null ? ResponseFormat.JSON : responseFormat;
+        }
 
         /** 舊有呼叫端（不涉及 secret／計算欄位／站台登入的既有測試）的簡便建構子。 */
         public CreateMonitorRequest(String name, String clientId, String url, String method, String requestBody,
@@ -524,7 +534,7 @@ public final class AdminDto {
                                     Integer cooldownSeconds, Integer maxNotificationsPerDay) {
             this(name, clientId, url, method, requestBody, headers, Map.of(), intervalSeconds, enabled, compareMode,
                     extractRules, itemPointer, itemKeyPointer, List.of(), messageTemplate, notifyOnFailure,
-                    cooldownSeconds, maxNotificationsPerDay, null);
+                    cooldownSeconds, maxNotificationsPerDay, null, null);
         }
 
         /**
@@ -541,7 +551,7 @@ public final class AdminDto {
                                     Integer maxNotificationsPerDay) {
             this(name, clientId, url, method, requestBody, headers, secrets, intervalSeconds, enabled, compareMode,
                     extractRules, itemPointer, itemKeyPointer, computedFields, messageTemplate, notifyOnFailure,
-                    cooldownSeconds, maxNotificationsPerDay, null);
+                    cooldownSeconds, maxNotificationsPerDay, null, null);
         }
     }
 
@@ -598,7 +608,14 @@ public final class AdminDto {
             Integer maxNotificationsPerDay,
 
             /* W16：要用哪一組站台登入。null = 不需要登入。 */
-            Long loginId) {
+            Long loginId,
+
+            /* 回應格式。null（省略）= JSON，匯入與既有呼叫端不必改。 */
+            ResponseFormat responseFormat) {
+
+        public UpdateMonitorRequest {
+            responseFormat = responseFormat == null ? ResponseFormat.JSON : responseFormat;
+        }
 
         /** 舊有呼叫端（不涉及 secret／計算欄位／站台登入的既有測試）的簡便建構子。 */
         public UpdateMonitorRequest(String name, String clientId, String url, String method, String requestBody,
@@ -608,7 +625,7 @@ public final class AdminDto {
                                     Integer cooldownSeconds, Integer maxNotificationsPerDay) {
             this(name, clientId, url, method, requestBody, headers, Map.of(), intervalSeconds, enabled, compareMode,
                     extractRules, itemPointer, itemKeyPointer, List.of(), messageTemplate, notifyOnFailure,
-                    cooldownSeconds, maxNotificationsPerDay, null);
+                    cooldownSeconds, maxNotificationsPerDay, null, null);
         }
 
         /**
@@ -625,7 +642,7 @@ public final class AdminDto {
                                     Integer maxNotificationsPerDay) {
             this(name, clientId, url, method, requestBody, headers, secrets, intervalSeconds, enabled, compareMode,
                     extractRules, itemPointer, itemKeyPointer, computedFields, messageTemplate, notifyOnFailure,
-                    cooldownSeconds, maxNotificationsPerDay, null);
+                    cooldownSeconds, maxNotificationsPerDay, null, null);
         }
     }
 
@@ -681,7 +698,14 @@ public final class AdminDto {
              * 設定，否則預覽的不是排程實際會打出去的請求——見 {@code ApiMonitorTestRunner}
              * 類別註解「站台登入（W16）」。
              */
-            Long loginId) {
+            Long loginId,
+
+            /** 回應格式；{@code null}（省略）= JSON。 */
+            ResponseFormat responseFormat) {
+
+        public MonitorTestRequest {
+            responseFormat = responseFormat == null ? ResponseFormat.JSON : responseFormat;
+        }
 
         /** 舊有呼叫端（不涉及 secret／計算欄位／站台登入的既有測試）的簡便建構子。 */
         public MonitorTestRequest(String name, String url, String method, String requestBody,
@@ -689,7 +713,7 @@ public final class AdminDto {
                                   List<ExtractRule> extractRules, String itemPointer, String itemKeyPointer,
                                   String messageTemplate) {
             this(name, url, method, requestBody, headers, Map.of(), compareMode, extractRules, itemPointer,
-                    itemKeyPointer, List.of(), messageTemplate, null, null);
+                    itemKeyPointer, List.of(), messageTemplate, null, null, null);
         }
     }
 
@@ -706,13 +730,16 @@ public final class AdminDto {
      * @param failureReason      ok=false 時的分類：{@code BLOCKED_URL}、{@code PARSE_ERROR}，
      *                           或 {@code FetchResult.Reason} 的名稱（{@code TIMEOUT} 等）
      * @param body               ok=true 時：抓到的原始回應內容，超過 256 KB 時被截斷；
-     *                           ok=false 時恆為 {@code null}
+     *                           ok=false 時為 {@code null}，唯一例外是 {@code HTML} 監控的
+     *                           {@code PARSE_ERROR}——少了它使用者無從修正選擇器
      * @param bodyTruncated      {@code body} 是否已被截斷；{@code values} /
      *                           {@code renderedMessage} 不受截斷影響，一律來自完整回應
      * @param bodyOriginalLength 截斷前的原始長度（UTF-8 位元組數）
      * @param computedValues   計算欄位求出的最終值（{@code name -> 值}，多半是雜湊），
      *                         見 {@link MonitorTestOutcome.Success#computedValues()}。
      *                         {@code ok=false} 時恆為空 map——<strong>絕不含 secret 值</strong>
+     * @param selectorMatchCounts {@code HTML} 監控每條規則的選擇器符合幾個元素（取值用第一個）；
+     *                         {@code JSON} 監控恆為空 map
      */
     public record MonitorTestResult(
             boolean ok,
@@ -725,7 +752,8 @@ public final class AdminDto {
             String body,
             boolean bodyTruncated,
             int bodyOriginalLength,
-            Map<String, String> computedValues) {
+            Map<String, String> computedValues,
+            Map<String, Integer> selectorMatchCounts) {
 
         public record ItemPreview(String itemKey, Map<String, String> fields) {
             public static ItemPreview from(MonitorTestOutcome.ItemPreview p) {
@@ -736,19 +764,22 @@ public final class AdminDto {
         public static MonitorTestResult from(MonitorTestOutcome outcome) {
             return switch (outcome) {
                 case MonitorTestOutcome.Blocked b -> new MonitorTestResult(
-                        false, null, "BLOCKED_URL", b.message(), Map.of(), List.of(), null, null, false, 0, Map.of());
+                        false, null, "BLOCKED_URL", b.message(), Map.of(), List.of(), null, null, false, 0, Map.of(),
+                        Map.of());
                 case MonitorTestOutcome.FetchFailed f -> new MonitorTestResult(
                         false, f.httpStatus(), f.reason(), f.detail(), Map.of(), List.of(), null, null, false, 0,
-                        Map.of());
+                        Map.of(), Map.of());
                 case MonitorTestOutcome.LoginFailed l -> new MonitorTestResult(
                         false, null, "LOGIN_ERROR（站台登入）", l.reason() + ": " + l.message(),
-                        Map.of(), List.of(), null, null, false, 0, Map.of());
+                        Map.of(), List.of(), null, null, false, 0, Map.of(), Map.of());
                 case MonitorTestOutcome.ParseFailed p -> new MonitorTestResult(
-                        false, null, "PARSE_ERROR", p.detail(), Map.of(), List.of(), null, null, false, 0, Map.of());
+                        false, p.httpStatus(), "PARSE_ERROR", p.detail(), Map.of(), List.of(), null,
+                        p.body(), p.bodyTruncated(), p.bodyOriginalLength(), Map.of(), p.selectorMatchCounts());
                 case MonitorTestOutcome.Success s -> new MonitorTestResult(
                         true, s.httpStatus(), null, null, s.values(),
                         s.items().stream().map(ItemPreview::from).toList(), s.renderedMessage(),
-                        s.body(), s.bodyTruncated(), s.bodyOriginalLength(), s.computedValues());
+                        s.body(), s.bodyTruncated(), s.bodyOriginalLength(), s.computedValues(),
+                        s.selectorMatchCounts());
             };
         }
     }

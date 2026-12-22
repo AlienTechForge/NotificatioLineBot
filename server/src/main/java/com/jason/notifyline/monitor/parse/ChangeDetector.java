@@ -97,6 +97,28 @@ public class ChangeDetector {
                 ? Ids.sha256(body)
                 : fingerprintOfValues(currentValues);
 
+        return compareWithBaseline(mode, fingerprint, currentValues, previousFingerprint, previousValues);
+    }
+
+    /**
+     * {@code EXTRACTED} 模式，值已經由呼叫端取好（{@code HTML} 監控，見 {@link HtmlExtractor}）。
+     * 指紋與基準的規則跟 {@link #detectByFingerprint} 的 {@code EXTRACTED} 完全相同。
+     *
+     * @param currentValues 本次取到的值，<strong>不可含 {@code null}</strong>——沒取到值要當成
+     *                      解析失敗，由呼叫端先擋掉
+     */
+    public ChangeResult detectExtracted(Map<String, String> currentValues,
+                                        byte[] previousFingerprint,
+                                        Map<String, String> previousValues) {
+        return compareWithBaseline(CompareMode.EXTRACTED, fingerprintOfValues(currentValues),
+                currentValues, previousFingerprint, previousValues);
+    }
+
+    private static ChangeResult compareWithBaseline(CompareMode mode,
+                                                    byte[] fingerprint,
+                                                    Map<String, String> currentValues,
+                                                    byte[] previousFingerprint,
+                                                    Map<String, String> previousValues) {
         boolean previousBaselineInvalid = mode == CompareMode.EXTRACTED
                 && previousFingerprint != null
                 && (previousValues == null

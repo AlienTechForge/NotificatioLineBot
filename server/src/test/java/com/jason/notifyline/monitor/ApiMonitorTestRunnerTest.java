@@ -496,7 +496,7 @@ class ApiMonitorTestRunnerTest {
         return new ApiMonitorTestRunner.TestConfig(
                 "login monitor", URI.create("https://target.example/api"), "GET", null, headers,
                 CompareMode.WHOLE_BODY, List.of(new ExtractRule("status", "/status")), null, null,
-                "{{value.status}}", Map.of(), 42L);
+                "{{value.status}}", Map.of(), 42L, null);
     }
 
     private void stubSuccessfulFetchAndParse() {

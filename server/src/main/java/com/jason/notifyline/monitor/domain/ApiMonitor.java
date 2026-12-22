@@ -84,6 +84,10 @@ public class ApiMonitor {
     // -------------------------------------------------------------- 解析與比對
 
     @Enumerated(EnumType.STRING)
+    @Column(name = "response_format", nullable = false, length = 8)
+    private ResponseFormat responseFormat = ResponseFormat.JSON;
+
+    @Enumerated(EnumType.STRING)
     @Column(name = "compare_mode", nullable = false, length = 16)
     private CompareMode compareMode;
 
@@ -333,6 +337,10 @@ public class ApiMonitor {
         return enabled;
     }
 
+    public ResponseFormat getResponseFormat() {
+        return responseFormat;
+    }
+
     public CompareMode getCompareMode() {
         return compareMode;
     }
@@ -497,6 +505,8 @@ public class ApiMonitor {
      * 存檔後會立刻重試。比對基準與退避是兩件不同的事，早期版本把它們綁在一起，
      * 結果是使用者修好設定後只能乾等最多 8 小時。
      *
+     * <p>回應格式也是例外，但不在這裡處理，見 {@link #applyResponseFormat}。
+     *
      * <p>Header 不在這裡處理——加密需要先知道 id（見
      * {@code Docs/plan/11-API監控輪詢設計.md} §10 的 AAD 陷阱說明），呼叫端要另外呼叫
      * {@link #applyHeaders}。
@@ -625,6 +635,31 @@ public class ApiMonitor {
      */
     public void applyLogin(Long loginId, Instant now) {
         this.loginId = loginId;
+        this.updatedAt = now;
+    }
+
+    /**
+     * 設定預期的回應格式。格式沒變時什麼都不做。
+     *
+     * <p><strong>格式改變會清掉比對基準</strong>——與 {@link #applyUpdate} 刻意不動基準
+     * 相反：JSON 與 HTML 取值的方式不同，拿舊格式的值來比只會發出一則假通知。清掉之後
+     * 下一次成功只記錄新基準，不通知。
+     *
+     * <p>{@code NEW_ITEMS} 的基準不在 fingerprint 而在 {@code seen_item}，「只記錄不通知」
+     * 看的是有沒有跑過（{@code last_run_at}），所以換回 {@code NEW_ITEMS} 時要一併清掉它。
+     *
+     * <p>呼叫端要在 {@link #applyUpdate} <strong>之後</strong>呼叫，這裡讀的是新的比對模式。
+     */
+    public void applyResponseFormat(ResponseFormat responseFormat, Instant now) {
+        if (this.responseFormat == responseFormat) {
+            return;
+        }
+        this.responseFormat = responseFormat;
+        this.lastFingerprint = null;
+        this.lastState = null;
+        if (compareMode == CompareMode.NEW_ITEMS) {
+            this.lastRunAt = null;
+        }
         this.updatedAt = now;
     }
 

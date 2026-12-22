@@ -1,6 +1,7 @@
 package com.jason.notifyline.monitor.fetch;
 
 import com.jason.notifyline.monitor.MonitorProperties;
+import com.jason.notifyline.monitor.domain.ResponseFormat;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -20,7 +21,8 @@ import java.util.Map;
 
 /**
  * 實際打目標 API。負責 {@code Docs/plan/11-API監控輪詢設計.md} §5.1 第 5–7 項：
- * 逾時、回應大小上限（邊讀邊擋）、Content-Type 必須是 JSON。
+ * 逾時、回應大小上限（邊讀邊擋）、Content-Type 必須符合監控設定的
+ * {@link ResponseFormat}。
  *
  * <p><strong>網址是否可以打是 {@link OutboundUrlGuard} 的職責，這裡不重複做</strong>。
  * 呼叫端要照 §7 的順序：先 {@code guard.check(uri)}，通過才呼叫這裡的
@@ -68,7 +70,7 @@ public class ApiFetcher {
         try {
             HttpResponse<InputStream> response =
                     httpClient.send(httpRequest, HttpResponse.BodyHandlers.ofInputStream());
-            return handleResponse(response);
+            return handleResponse(response, request.responseFormat());
 
         } catch (HttpTimeoutException e) {
             return failure(FetchResult.Reason.TIMEOUT, "request timed out", null);
@@ -104,7 +106,7 @@ public class ApiFetcher {
         return builder.build();
     }
 
-    private FetchResult handleResponse(HttpResponse<InputStream> response) {
+    private FetchResult handleResponse(HttpResponse<InputStream> response, ResponseFormat format) {
         int status = response.statusCode();
         // 不論最終走哪個分支都先抓下來——即使是 3xx/4xx/5xx，目標站台仍可能夾帶
         // Set-Cookie（例如 401 順便清空失效的 session），見 FetchResult 類別註解。
@@ -117,13 +119,25 @@ public class ApiFetcher {
         }
 
         String contentType = response.headers().firstValue(CONTENT_TYPE_HEADER).orElse(null);
-        if (!isJsonContentType(contentType)) {
+        if (format == ResponseFormat.HTML) {
+            // 先看狀態碼再看格式：錯誤頁常常是 text/plain 或根本沒有 Content-Type，回報
+            // HTTP_ERROR 才說得出真正的原因。JSON 維持原本「先看格式」的順序不動。
+            if (status >= 400) {
+                closeQuietly(response.body());
+                return failure(FetchResult.Reason.HTTP_ERROR, "HTTP " + status, status, setCookieHeaders);
+            }
+            if (!isHtmlContentType(contentType)) {
+                closeQuietly(response.body());
+                return failure(FetchResult.Reason.NON_HTML_CONTENT_TYPE,
+                        "content type: " + abbreviate(contentType), status, setCookieHeaders);
+            }
+        } else if (!isJsonContentType(contentType)) {
             closeQuietly(response.body());
             return failure(FetchResult.Reason.NON_JSON_CONTENT_TYPE,
                     "content type: " + abbreviate(contentType), status, setCookieHeaders);
         }
 
-        String body;
+        byte[] body;
         try {
             body = readBounded(response.body(), properties.maxBodyBytes());
         } catch (BodyTooLargeException e) {
@@ -137,7 +151,10 @@ public class ApiFetcher {
         if (status >= 400) {
             return failure(FetchResult.Reason.HTTP_ERROR, "HTTP " + status, status, setCookieHeaders);
         }
-        return new FetchResult.Success(status, contentType, body, setCookieHeaders);
+        String text = format == ResponseFormat.HTML
+                ? HtmlDecoder.decode(body, contentType)
+                : new String(body, StandardCharsets.UTF_8);
+        return new FetchResult.Success(status, contentType, text, setCookieHeaders);
     }
 
     /**
@@ -149,15 +166,27 @@ public class ApiFetcher {
         if (contentType == null || contentType.isBlank()) {
             return false;
         }
-        String mediaType = contentType.split(";", 2)[0].trim().toLowerCase(Locale.ROOT);
+        String mediaType = mediaTypeOf(contentType);
         return mediaType.equals("application/json") || mediaType.endsWith("+json");
+    }
+
+    private static boolean isHtmlContentType(String contentType) {
+        if (contentType == null) {
+            return false;
+        }
+        String mediaType = mediaTypeOf(contentType);
+        return mediaType.equals("text/html") || mediaType.equals("application/xhtml+xml");
+    }
+
+    private static String mediaTypeOf(String contentType) {
+        return contentType.split(";", 2)[0].trim().toLowerCase(Locale.ROOT);
     }
 
     /**
      * 邊讀邊擋：每讀一個 chunk 就累加已讀位元組數，一旦超過 {@code maxBytes}
      * 立刻丟例外中止 —— 不會把超過上限之後的內容繼續讀進記憶體。
      */
-    private static String readBounded(InputStream in, int maxBytes) throws IOException {
+    private static byte[] readBounded(InputStream in, int maxBytes) throws IOException {
         try (in) {
             ByteArrayOutputStream buffer = new ByteArrayOutputStream(Math.min(maxBytes, READ_CHUNK_SIZE));
             byte[] chunk = new byte[READ_CHUNK_SIZE];
@@ -170,7 +199,7 @@ public class ApiFetcher {
                 }
                 buffer.write(chunk, 0, read);
             }
-            return buffer.toString(StandardCharsets.UTF_8);
+            return buffer.toByteArray();
         }
     }
 
@@ -178,7 +207,7 @@ public class ApiFetcher {
         try {
             in.close();
         } catch (IOException e) {
-            // 這裡只是要放棄這個回應（redirect / 非 JSON），關閉本身失敗與否無關緊要。
+            // 這裡只是要放棄這個回應（redirect / 格式不符），關閉本身失敗與否無關緊要。
         }
     }
 
@@ -209,8 +238,11 @@ public class ApiFetcher {
      *
      * @param headers 明文 header（解密是 {@code ApiMonitorStore}／呼叫端的職責，
      *                這裡只負責把 header 放進去打）
+     * @param responseFormat 預期的回應格式，決定接受哪些 Content-Type 與怎麼解碼；
+     *                {@code null} 視為 {@code JSON}
      */
-    public record FetchRequest(URI uri, String method, String body, Map<String, String> headers) {
+    public record FetchRequest(URI uri, String method, String body, Map<String, String> headers,
+                               ResponseFormat responseFormat) {
 
         public FetchRequest {
             if (uri == null) {
@@ -222,6 +254,12 @@ public class ApiFetcher {
             }
             method = normalizedMethod;
             headers = headers == null ? Map.of() : Map.copyOf(headers);
+            responseFormat = responseFormat == null ? ResponseFormat.JSON : responseFormat;
+        }
+
+        /** {@code JSON} 請求的簡便建構子。 */
+        public FetchRequest(URI uri, String method, String body, Map<String, String> headers) {
+            this(uri, method, body, headers, ResponseFormat.JSON);
         }
     }
 }

@@ -44,6 +44,8 @@
         <line-bot-sdk.version>10.2.0</line-bot-sdk.version>
         <!-- Spring Boot 4 要用 -spring-boot4 變體，不是 -spring-boot3 -->
         <resilience4j.version>2.4.0</resilience4j.version>
+        <!-- 只用來解析已抓下來的 HTML，不用它的連線功能（ADR-0014） -->
+        <jsoup.version>1.24.1</jsoup.version>
         <!-- okhttp 5 的 MockWebServer 已改到 mockwebserver3 座標 -->
         <mockwebserver.version>5.5.1</mockwebserver.version>
         <jacoco.version>0.8.16</jacoco.version>
@@ -138,6 +140,13 @@
             <groupId>io.micrometer</groupId>
             <artifactId>micrometer-registry-prometheus</artifactId>
             <scope>runtime</scope>
+        </dependency>
+
+        <!-- ── HTML 解析（監控） ──────────────────────────────────── -->
+        <dependency>
+            <groupId>org.jsoup</groupId>
+            <artifactId>jsoup</artifactId>
+            <version>${jsoup.version}</version>
         </dependency>
 
         <!-- ── 測試 ───────────────────────────────────────────────── -->
