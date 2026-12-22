@@ -148,7 +148,8 @@ public class DeliveryStore {
                         outcome.errorCode(), outcome.errorMessage());
             }
             case RETRY -> {
-                delivery.scheduleRetry(outcome.errorCode(), outcome.errorMessage(), now, jitter());
+                delivery.scheduleRetry(outcome.errorCode(), outcome.errorMessage(), now,
+                        properties.retryBackoff(), jitter());
                 log.warn("批次將重試：code={} attempt={} nextAt={}",
                         outcome.errorCode(), delivery.getAttemptCount(), delivery.getNextAttemptAt());
             }
