@@ -12,7 +12,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class MonitorPropertiesTest {
 
     private static MonitorProperties allNulls() {
-        return new MonitorProperties(null, null, 0, null, null, null, null, 0, null, 0, null, null);
+        return new MonitorProperties(null, null, 0, null, null, null, null, 0, null, 0, null);
     }
 
     @Test
@@ -31,14 +31,13 @@ class MonitorPropertiesTest {
         assertThat(props.allowedHosts()).isEmpty();
         assertThat(props.failureNotifyThreshold()).isEqualTo(3);
         assertThat(props.runRetention()).isEqualTo(Period.ofDays(14));
-        assertThat(props.seenItemRetention()).isEqualTo(Period.ofDays(90));
     }
 
     @Test
     @DisplayName("enabled=false 明確保留（不是 null 才代表未關閉）")
     void enabled_explicitFalse_isRespected() {
         MonitorProperties props = new MonitorProperties(
-                false, null, 0, null, null, null, null, 0, null, 0, null, null);
+                false, null, 0, null, null, null, null, 0, null, 0, null);
 
         assertThat(props.isEnabled()).isFalse();
     }
@@ -49,7 +48,7 @@ class MonitorPropertiesTest {
         assertThat(allNulls().allowedHostList()).isEmpty();
 
         MonitorProperties blank = new MonitorProperties(
-                null, null, 0, null, null, null, null, 0, "   ", 0, null, null);
+                null, null, 0, null, null, null, null, 0, "   ", 0, null);
         assertThat(blank.allowedHostList()).isEmpty();
     }
 
@@ -58,7 +57,7 @@ class MonitorPropertiesTest {
     void allowedHostList_parsesAndNormalizes() {
         MonitorProperties props = new MonitorProperties(
                 null, null, 0, null, null, null, null, 0,
-                " Example.com, API.Foo.COM ,, bar.com ", 0, null, null);
+                " Example.com, API.Foo.COM ,, bar.com ", 0, null);
 
         assertThat(props.allowedHostList())
                 .containsExactly("example.com", "api.foo.com", "bar.com");
@@ -68,7 +67,7 @@ class MonitorPropertiesTest {
     @DisplayName("非法數值（<=0）一律回退到預設值，不是拋例外")
     void nonPositiveNumbers_fallBackToDefaults() {
         MonitorProperties props = new MonitorProperties(
-                null, null, -1, null, null, null, null, -100, null, -5, null, null);
+                null, null, -1, null, null, null, null, -100, null, -5, null);
 
         assertThat(props.claimLimit()).isEqualTo(5);
         assertThat(props.maxBodyBytes()).isEqualTo(1_048_576);

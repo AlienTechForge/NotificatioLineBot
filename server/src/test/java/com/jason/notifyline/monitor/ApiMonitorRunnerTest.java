@@ -84,7 +84,7 @@ class ApiMonitorRunnerTest {
         properties = new MonitorProperties(
                 true, Duration.ofSeconds(10), 5, Duration.ofMinutes(2), Duration.ofSeconds(60),
                 Duration.ofSeconds(5), Duration.ofSeconds(10), 1_048_576, "", 3,
-                Period.ofDays(14), Period.ofDays(90));
+                Period.ofDays(14));
         Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
         // RequestTemplate 用真的實例（不是 mock）——這裡的固定測試網址／header 完全
         // 沒有 {{ }} 佔位符，render() 是無害的原樣傳回，用真的實例比每個測試都要
