@@ -43,7 +43,7 @@ class ApiFetcherHtmlTest {
 
     private static FetchResult fetch(ResponseFormat format, Duration readTimeout, int maxBodyBytes) {
         ApiFetcher fetcher = new ApiFetcher(new MonitorProperties(null, null, 0, null, null,
-                Duration.ofSeconds(5), readTimeout, maxBodyBytes, null, 0, null, null));
+                Duration.ofSeconds(5), readTimeout, maxBodyBytes, null, 0, null));
         return fetcher.fetch(new ApiFetcher.FetchRequest(
                 URI.create(SERVER.url("/page").toString()), "GET", null, Map.of(), format));
     }

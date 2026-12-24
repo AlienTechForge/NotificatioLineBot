@@ -24,7 +24,7 @@ class OutboundUrlGuardTest {
 
     private static MonitorProperties propertiesWithAllowedHosts(String allowedHosts) {
         return new MonitorProperties(
-                null, null, 0, null, null, null, null, 0, allowedHosts, 0, null, null);
+                null, null, 0, null, null, null, null, 0, allowedHosts, 0, null);
     }
 
     private static MonitorProperties emptyAllowList() {

@@ -220,8 +220,7 @@ CREATE INDEX idx_api_monitor_seen_age ON api_monitor_seen_item (first_seen_at);
 實作在 `ChangeDetector.normalizeItemKey()`。
 
 entity 是 `SeenItem` + `@EmbeddedId record SeenItemId(monitorId, itemKey)`
-（Hibernate 6.2+ 原生支援 record embeddable）。保留期清理見 §9 的
-`seen-item-retention`（預設 90 天），由 `ApiMonitorSweeper` bulk delete。
+（Hibernate 6.2+ 原生支援 record embeddable）。這張表不做保留期清理，理由見 §9。
 
 ---
 
@@ -615,7 +614,6 @@ app:
     allowed-hosts:            ${APP_MONITOR_ALLOWED_HOSTS:}
     failure-notify-threshold: ${APP_MONITOR_FAILURE_NOTIFY_THRESHOLD:3}
     run-retention:            ${APP_MONITOR_RUN_RETENTION:P14D}
-    seen-item-retention:      ${APP_MONITOR_SEEN_ITEM_RETENTION:P90D}
 ```
 
 綁在 `MonitorProperties`（`@ConfigurationProperties("app.monitor")`，`record`）。
@@ -623,15 +621,17 @@ compact constructor 對每個 `null` 或非正值套用預設值，所以 yml �
 只是靜靜回到預設：`poll-interval PT10S`、`claim-limit 5`、`lease PT2M`、
 `min-interval PT60S`、`connect-timeout PT5S`、`read-timeout PT10S`、
 `max-body-bytes 1048576`、`failure-notify-threshold 3`、`run-retention P14D`、
-`seen-item-retention P90D`、`allowed-hosts ""`。
+`allowed-hosts ""`。
 
 `app.monitor.enabled=false` 時 `ApiMonitorScheduler` 不註冊
 （`@ConditionalOnProperty(matchIfMissing = true)`，照 `DeliveryScheduler` 的寫法）。
 這個開關是給整合測試用的，**正式環境不要關**。
 
-`run-retention` / `seen-item-retention` 由 `ApiMonitorSweeper` 使用：
+`run-retention` 由 `ApiMonitorSweeper` 使用：
 每天 **03:20**（`@Scheduled(cron = "0 20 3 * * *")`，伺服器時區）bulk delete
-`api_monitor_run` 與 `api_monitor_seen_item` 的過期資料，同樣 `try/catch` 全吞。
+`api_monitor_run` 的過期資料，同樣 `try/catch` 全吞。
+它**不清** `api_monitor_seen_item`：那張表只記第一次看到的時間，照時間刪會讓還在來源清單上的
+舊項目被當成新項目再通知一次。監控被刪除時由外鍵一併刪除。
 它**不掃** `site_session`、`monitor_secret`，也不掃 `api_monitor` 本身。
 
 ---

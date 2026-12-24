@@ -106,7 +106,6 @@ app:
     allowed-hosts: ${APP_MONITOR_ALLOWED_HOSTS:}
     failure-notify-threshold: ${APP_MONITOR_FAILURE_NOTIFY_THRESHOLD:3}
     run-retention: ${APP_MONITOR_RUN_RETENTION:P14D}
-    seen-item-retention: ${APP_MONITOR_SEEN_ITEM_RETENTION:P90D}
 
   line:
     api-base-url: ${LINE_API_BASE_URL:https://api.line.me}
