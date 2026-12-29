@@ -30,7 +30,7 @@ class MonitorPropertiesTest {
         assertThat(props.maxBodyBytes()).isEqualTo(1_048_576);
         assertThat(props.allowedHosts()).isEmpty();
         assertThat(props.failureNotifyThreshold()).isEqualTo(3);
-        assertThat(props.runRetention()).isEqualTo(Period.ofDays(14));
+        assertThat(props.runRetention()).isEqualTo(Period.ofDays(60));
     }
 
     @Test

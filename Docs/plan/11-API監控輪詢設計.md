@@ -613,14 +613,14 @@ app:
     # 空 = 允許任何公開網域（仍受 IP 層防護）。填了就只有清單內可打。
     allowed-hosts:            ${APP_MONITOR_ALLOWED_HOSTS:}
     failure-notify-threshold: ${APP_MONITOR_FAILURE_NOTIFY_THRESHOLD:3}
-    run-retention:            ${APP_MONITOR_RUN_RETENTION:P14D}
+    run-retention:            ${APP_MONITOR_RUN_RETENTION:P60D}
 ```
 
 綁在 `MonitorProperties`（`@ConfigurationProperties("app.monitor")`，`record`）。
 compact constructor 對每個 `null` 或非正值套用預設值，所以 yml 少寫一鍵不會炸，
 只是靜靜回到預設：`poll-interval PT10S`、`claim-limit 5`、`lease PT2M`、
 `min-interval PT60S`、`connect-timeout PT5S`、`read-timeout PT10S`、
-`max-body-bytes 1048576`、`failure-notify-threshold 3`、`run-retention P14D`、
+`max-body-bytes 1048576`、`failure-notify-threshold 3`、`run-retention P60D`、
 `allowed-hosts ""`。
 
 `app.monitor.enabled=false` 時 `ApiMonitorScheduler` 不註冊

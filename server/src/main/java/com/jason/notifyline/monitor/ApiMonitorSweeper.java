@@ -10,7 +10,7 @@ import java.time.Clock;
 
 /**
  * {@code api_monitor_run} 的保留期清理。見 {@code Docs/plan/11-API監控輪詢設計.md} §9
- * （{@code run-retention} 預設 14 天）。bulk delete 走 repository 上的
+ * （{@code run-retention} 預設 60 天）。bulk delete 走 repository 上的
  * {@code @Modifying @Query deleteByXBefore(Instant)}，不逐筆撈出來刪。
  *
  * <p>刻意不清 {@code api_monitor_seen_item}：那張表是 {@code NEW_ITEMS} 判斷「看過沒有」的

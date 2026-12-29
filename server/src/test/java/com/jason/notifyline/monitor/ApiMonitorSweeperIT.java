@@ -43,8 +43,6 @@ class ApiMonitorSweeperIT extends PostgresIntegrationTest {
     @Autowired
     private ClientRepository clientRepository;
     @Autowired
-    private MonitorProperties properties;
-    @Autowired
     private Clock clock;
 
     private Long monitorId;
@@ -69,11 +67,11 @@ class ApiMonitorSweeperIT extends PostgresIntegrationTest {
     }
 
     @Test
-    @DisplayName("api_monitor_run：超過保留期的刪除，保留期內的留著")
+    @DisplayName("api_monitor_run：預設保留 60 天，61 天前的刪除，59 天前的留著")
     void sweepsExpiredRunsOnly() {
         Instant now = clock.instant();
-        ApiMonitorRun expired = runs.save(runAt(now.minus(properties.runRetention()).minusSeconds(3600)));
-        ApiMonitorRun fresh = runs.save(runAt(now.minusSeconds(3600)));
+        ApiMonitorRun expired = runs.save(runAt(now.minus(Duration.ofDays(61))));
+        ApiMonitorRun fresh = runs.save(runAt(now.minus(Duration.ofDays(59))));
 
         sweeper.sweep();
 

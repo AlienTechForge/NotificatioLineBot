@@ -51,7 +51,7 @@ public record MonitorProperties(
         maxBodyBytes = maxBodyBytes <= 0 ? 1_048_576 : maxBodyBytes;
         allowedHosts = allowedHosts == null ? "" : allowedHosts.trim();
         failureNotifyThreshold = failureNotifyThreshold <= 0 ? 3 : failureNotifyThreshold;
-        runRetention = runRetention == null ? Period.ofDays(14) : runRetention;
+        runRetention = runRetention == null ? Period.ofDays(60) : runRetention;
     }
 
     public boolean isEnabled() {
