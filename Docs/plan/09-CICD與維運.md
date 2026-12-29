@@ -377,8 +377,7 @@ nginx 以 `map $http_x_admin_gate $admin_denied` 比對，不符即 `return 403`
 | `APP_MONITOR_MAX_BODY_BYTES` | `MonitorProperties.maxBodyBytes` | 回應大小上限，邊讀邊擋（`≤0` 回退 1048576） | 否 | `1048576` | **❌ 缺** | ❌ |
 | `APP_MONITOR_ALLOWED_HOSTS` | `MonitorProperties.allowedHosts` | 監控目標白名單 🔴 **空 = 允許任何公開網域** | 否 | 空 | **❌ 缺** | ❌ |
 | `APP_MONITOR_FAILURE_NOTIFY_THRESHOLD` | `MonitorProperties.failureNotifyThreshold` | 連續失敗幾次才發失敗通知（`≤0` 回退 3） | 否 | `3` | **❌ 缺** | ❌ |
-| `APP_MONITOR_RUN_RETENTION` | `MonitorProperties.runRetention` | `api_monitor_run` 保留期 | 否 | `P14D` | **❌ 缺** | ❌ |
-| `APP_MONITOR_SEEN_ITEM_RETENTION` | `MonitorProperties.seenItemRetention` | `api_monitor_seen_item` 保留期 | 否 | `P90D` | **❌ 缺** | ❌ |
+| `APP_MONITOR_RUN_RETENTION` | `MonitorProperties.runRetention` | `api_monitor_run` 保留期 | 否 | `P60D` | **❌ 缺** | ❌ |
 
 > `APP_PROFILE_SYNC_CRON` 與 `APP_DISPATCH_ENABLED` 這兩項連 `application.yml` 都沒列，
 > 只能靠 Spring 的 relaxed binding 從環境變數注入。

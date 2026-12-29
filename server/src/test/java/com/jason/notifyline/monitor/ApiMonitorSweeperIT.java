@@ -18,6 +18,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Set;
 
@@ -25,6 +26,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * {@link ApiMonitorSweeper} 的保留期清理，真的 PostgreSQL。
+ *
+ * <p>一律從排程入口 {@code sweep()} 進去：它會吞掉例外，只有看資料庫才知道有沒有真的刪。
  */
 @DisplayName("ApiMonitorSweeper（整合）")
 class ApiMonitorSweeperIT extends PostgresIntegrationTest {
@@ -39,8 +42,6 @@ class ApiMonitorSweeperIT extends PostgresIntegrationTest {
     private SeenItemRepository seenItems;
     @Autowired
     private ClientRepository clientRepository;
-    @Autowired
-    private MonitorProperties properties;
     @Autowired
     private Clock clock;
 
@@ -66,30 +67,27 @@ class ApiMonitorSweeperIT extends PostgresIntegrationTest {
     }
 
     @Test
-    @DisplayName("api_monitor_run：超過保留期的刪除，保留期內的留著")
+    @DisplayName("api_monitor_run：預設保留 60 天，61 天前的刪除，59 天前的留著")
     void sweepsExpiredRunsOnly() {
         Instant now = clock.instant();
-        ApiMonitorRun expired = runs.save(runAt(now.minus(properties.runRetention()).minusSeconds(3600)));
-        ApiMonitorRun fresh = runs.save(runAt(now.minusSeconds(3600)));
+        ApiMonitorRun expired = runs.save(runAt(now.minus(Duration.ofDays(61))));
+        ApiMonitorRun fresh = runs.save(runAt(now.minus(Duration.ofDays(59))));
 
-        sweeper.runOnce();
+        sweeper.sweep();
 
         assertThat(runs.findById(expired.getId())).isEmpty();
         assertThat(runs.findById(fresh.getId())).isPresent();
     }
 
     @Test
-    @DisplayName("api_monitor_seen_item：超過保留期的刪除，保留期內的留著")
-    void sweepsExpiredSeenItemsOnly() {
+    @DisplayName("api_monitor_seen_item：再舊也不刪，否則還在清單上的項目會被當成新項目再通知一次")
+    void keepsOldSeenItems() {
         Instant now = clock.instant();
-        seenItems.save(new SeenItem(monitorId, "expired-key",
-                now.minus(properties.seenItemRetention()).minusSeconds(3600)));
-        seenItems.save(new SeenItem(monitorId, "fresh-key", now.minusSeconds(3600)));
+        seenItems.save(new SeenItem(monitorId, "old-key", now.minus(Duration.ofDays(400))));
 
-        sweeper.runOnce();
+        sweeper.sweep();
 
-        assertThat(seenItems.findById(new SeenItemId(monitorId, "expired-key"))).isEmpty();
-        assertThat(seenItems.findById(new SeenItemId(monitorId, "fresh-key"))).isPresent();
+        assertThat(seenItems.findById(new SeenItemId(monitorId, "old-key"))).isPresent();
     }
 
     @Test
@@ -98,7 +96,7 @@ class ApiMonitorSweeperIT extends PostgresIntegrationTest {
         Instant now = clock.instant();
         ApiMonitorRun fresh = runs.save(runAt(now.minusSeconds(60)));
 
-        sweeper.runOnce();
+        sweeper.sweep();
 
         assertThat(runs.findById(fresh.getId())).isPresent();
     }

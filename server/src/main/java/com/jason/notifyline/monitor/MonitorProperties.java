@@ -25,7 +25,6 @@ import java.util.Locale;
  * @param allowedHosts            白名單網域，逗號分隔。空 = 允許任何公開網域（仍受 IP 層防護）
  * @param failureNotifyThreshold  連續失敗達此次數才發一則失敗通知
  * @param runRetention            {@code api_monitor_run} 的保留期
- * @param seenItemRetention       {@code api_monitor_seen_item} 的保留期
  */
 @ConfigurationProperties(prefix = "app.monitor")
 public record MonitorProperties(
@@ -39,8 +38,7 @@ public record MonitorProperties(
         int maxBodyBytes,
         String allowedHosts,
         int failureNotifyThreshold,
-        Period runRetention,
-        Period seenItemRetention) {
+        Period runRetention) {
 
     public MonitorProperties {
         enabled = enabled == null || enabled;
@@ -53,8 +51,7 @@ public record MonitorProperties(
         maxBodyBytes = maxBodyBytes <= 0 ? 1_048_576 : maxBodyBytes;
         allowedHosts = allowedHosts == null ? "" : allowedHosts.trim();
         failureNotifyThreshold = failureNotifyThreshold <= 0 ? 3 : failureNotifyThreshold;
-        runRetention = runRetention == null ? Period.ofDays(14) : runRetention;
-        seenItemRetention = seenItemRetention == null ? Period.ofDays(90) : seenItemRetention;
+        runRetention = runRetention == null ? Period.ofDays(60) : runRetention;
     }
 
     public boolean isEnabled() {

@@ -52,7 +52,7 @@ class ApiFetcherTest {
 
     private static MonitorProperties properties(Duration connectTimeout, Duration readTimeout, int maxBodyBytes) {
         return new MonitorProperties(
-                null, null, 0, null, null, connectTimeout, readTimeout, maxBodyBytes, null, 0, null, null);
+                null, null, 0, null, null, connectTimeout, readTimeout, maxBodyBytes, null, 0, null);
     }
 
     private static ApiFetcher defaultFetcher() {

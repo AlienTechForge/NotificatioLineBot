@@ -634,8 +634,8 @@ W7 沒有自動化測試，仍然是下面那條手動流程。
 
 - **jar 裡的 cookie 永遠不會過期。** 站台送 `Set-Cookie: session=; Max-Age=0` 想清掉
   session 時，這裡只會把 `session` 的值更新成空字串，不會刪掉這筆。
-- **`ApiMonitorSweeper` 也不掃 `site_session`。** 它只清 `api_monitor_run` 與
-  `api_monitor_seen_item` 兩張表，`site_session` 完全不在保留期清理的範圍內。
+- **`ApiMonitorSweeper` 也不掃 `site_session`。** 它只清 `api_monitor_run`，
+  `site_session` 完全不在保留期清理的範圍內。
 - 所以**失效的登入狀態只能靠使用者手動處理**：`DELETE /admin/api/sessions/{host}` 或
   重貼一次含新 cookie 的請求。§3.3 的「連續 401/403 → 發過期通知」就是為了讓使用者
   知道該去做這件事——**通知是唯一的清理觸發機制，系統自己不會清**。
